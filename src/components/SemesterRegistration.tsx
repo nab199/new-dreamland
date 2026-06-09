@@ -33,8 +33,7 @@ export default function SemesterRegistration({ onRegistered }: SemesterRegistrat
 
   const checkRegistrationStatus = async () => {
     try {
-      const headers = { Authorization: `Bearer ${token}` };
-      const res = await axios.get('/api/semester-registration/status', { headers });
+      const res = await axios.get('/api/semester-registration/status');
       setStatus(res.data);
     } catch (err) {
       console.error('Failed to check registration status:', err);
@@ -46,8 +45,7 @@ export default function SemesterRegistration({ onRegistered }: SemesterRegistrat
   const handleRegister = async () => {
     setRegistering(true);
     try {
-      const headers = { Authorization: `Bearer ${token}` };
-      const res = await axios.post('/api/semester-registration/register', {}, { headers });
+      const res = await axios.post('/api/semester-registration/register', {});
       
       if (res.data.requiresApproval) {
         showToast('Registration submitted - pending approval from registrar', 'info');
@@ -78,8 +76,7 @@ export default function SemesterRegistration({ onRegistered }: SemesterRegistrat
     
     setRegistering(true);
     try {
-      const headers = { Authorization: `Bearer ${token}` };
-      await axios.post('/api/semester-registration/late-request', { reason: lateReason }, { headers });
+      await axios.post('/api/semester-registration/late-request', { reason: lateReason });
       showToast('Late registration request submitted - please wait for approval', 'info');
       setShowLateRequest(false);
       await checkRegistrationStatus();

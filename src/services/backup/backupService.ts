@@ -1,9 +1,43 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { db, usePostgresMode } from '../../config/DatabaseConfig.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+const PROJECT_ROOT = path.resolve(__dirname, '../../../');
+const SQLITE_DB_PATH = path.join(PROJECT_ROOT, 'college.db');
+const BACKUP_DIR = path.join(PROJECT_ROOT, 'backups');
+
+const BACKUP_TABLES = [
+  'branches',
+  'users',
+  'programs',
+  'courses',
+  'semesters',
+  'students',
+  'announcements',
+  'academic_calendars',
+  'scholarships',
+  'fee_structures',
+  'enrollments',
+  'payments',
+  'audit_logs',
+  'invoices',
+  'attendance'
+];
+
+type BackupDatabaseType = 'sqlite' | 'postgres';
+
+interface BackupMetadata {
+  backupDate: string;
+  reason: string;
+  originalSize: number;
+  backupSize: number;
+  checksum: string;
+  databaseType: BackupDatabaseType;
+}
 
 export class BackupService {
   private backupDir: string;
@@ -11,8 +45,8 @@ export class BackupService {
   private maxBackups: number;
 
   constructor() {
-    this.backupDir = path.join(__dirname, '../../backups');
-    this.dbPath = path.join(__dirname, '../../college.db');
+    this.backupDir = BACKUP_DIR;
+    this.dbPath = SQLITE_DB_PATH;
     this.maxBackups = 30; // Keep last 30 backups
 
     // Ensure backup directory exists
@@ -27,19 +61,29 @@ export class BackupService {
   async createBackup(reason: string = 'scheduled'): Promise<{ success: boolean; backupPath?: string; error?: string }> {
     try {
       const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-      const backupFilename = `college_backup_${timestamp}.db`;
+      const databaseType: BackupDatabaseType = usePostgresMode ? 'postgres' : 'sqlite';
+      const backupFilename = `college_backup_${timestamp}.${databaseType === 'postgres' ? 'json' : 'db'}`;
       const backupPath = path.join(this.backupDir, backupFilename);
 
-      // Copy database file
-      fs.copyFileSync(this.dbPath, backupPath);
+      if (databaseType === 'postgres') {
+        const snapshot = await this.exportAllData(db);
+        fs.writeFileSync(backupPath, snapshot, 'utf-8');
+      } else {
+        // Copy the SQLite database file from the project root
+        fs.copyFileSync(this.dbPath, backupPath);
+      }
 
       // Create metadata file
+      const backupSize = databaseType === 'postgres'
+        ? Buffer.byteLength(fs.readFileSync(backupPath, 'utf-8'))
+        : fs.statSync(backupPath).size;
       const metadata = {
         backupDate: new Date().toISOString(),
         reason,
-        originalSize: fs.statSync(this.dbPath).size,
-        backupSize: fs.statSync(backupPath).size,
-        checksum: this.calculateChecksum(backupPath)
+        originalSize: fs.existsSync(this.dbPath) ? fs.statSync(this.dbPath).size : backupSize,
+        backupSize,
+        checksum: this.calculateChecksum(backupPath),
+        databaseType
       };
 
       fs.writeFileSync(
@@ -69,11 +113,29 @@ export class BackupService {
         return { success: false, error: 'Backup file not found' };
       }
 
+      const metadata = this.readMetadata(backupFilename);
+      const backupType = metadata?.databaseType || (backupFilename.endsWith('.json') ? 'postgres' : 'sqlite');
+      const currentType: BackupDatabaseType = usePostgresMode ? 'postgres' : 'sqlite';
+
+      if (backupType !== currentType) {
+        return {
+          success: false,
+          error: `This backup was created for ${backupType.toUpperCase()} mode, but the server is running in ${currentType.toUpperCase()} mode.`
+        };
+      }
+
       // Create a pre-restore backup
       await this.createBackup('pre_restore');
 
-      // Restore database
-      fs.copyFileSync(backupPath, this.dbPath);
+      if (currentType === 'postgres') {
+        const snapshot = JSON.parse(fs.readFileSync(backupPath, 'utf-8')) as {
+          tables?: Record<string, Array<Record<string, unknown>>>;
+        };
+        await this.restoreFromSnapshot(snapshot);
+      } else {
+        // Restore database file
+        fs.copyFileSync(backupPath, this.dbPath);
+      }
 
       console.log(`Database restored from: ${backupFilename}`);
       return { success: true };
@@ -89,7 +151,7 @@ export class BackupService {
   listBackups(): any[] {
     try {
       const files = fs.readdirSync(this.backupDir)
-        .filter(f => f.endsWith('.db'))
+        .filter(f => (f.endsWith('.db') || f.endsWith('.json')) && !f.endsWith('.meta.json'))
         .sort()
         .reverse();
 
@@ -108,7 +170,8 @@ export class BackupService {
           size: stats.size,
           createdAt: metadata?.backupDate || stats.birthtime,
           reason: metadata?.reason || 'unknown',
-          checksum: metadata?.checksum
+          checksum: metadata?.checksum,
+          databaseType: metadata?.databaseType || (filename.endsWith('.json') ? 'postgres' : 'sqlite')
         };
       });
     } catch (error) {
@@ -166,6 +229,59 @@ export class BackupService {
       hash = hash & hash; // Convert to 32-bit integer
     }
     return hash.toString(16);
+  }
+
+  /**
+   * Read metadata for a backup file when available.
+   */
+  private readMetadata(backupFilename: string): BackupMetadata | null {
+    const metadataPath = path.join(this.backupDir, `${backupFilename}.meta.json`);
+    if (!fs.existsSync(metadataPath)) {
+      return null;
+    }
+
+    try {
+      return JSON.parse(fs.readFileSync(metadataPath, 'utf-8')) as BackupMetadata;
+    } catch (error) {
+      console.error('Failed to parse backup metadata:', error);
+      return null;
+    }
+  }
+
+  /**
+   * Restore a Postgres backup exported as JSON.
+   */
+  private async restoreFromSnapshot(snapshot: { tables?: Record<string, Array<Record<string, unknown>>> }): Promise<void> {
+    const tables = snapshot.tables || {};
+    const orderedTables = BACKUP_TABLES.filter((table) => Array.isArray(tables[table]));
+
+    await db.transaction(async (tx) => {
+      for (const table of [...orderedTables].reverse()) {
+        await tx.run(`DELETE FROM ${table}`);
+      }
+
+      for (const table of orderedTables) {
+        const rows = tables[table] || [];
+        for (const row of rows) {
+          const columns = Object.keys(row);
+          if (columns.length === 0) {
+            continue;
+          }
+
+          const values = columns.map((column) => {
+            const value = row[column];
+            if (value === undefined || value === null) {
+              return null;
+            }
+            return typeof value === 'object' ? JSON.stringify(value) : value;
+          });
+
+          const placeholders = columns.map(() => '?').join(', ');
+          const columnList = columns.join(', ');
+          await tx.run(`INSERT INTO ${table} (${columnList}) VALUES (${placeholders})`, values);
+        }
+      }
+    });
   }
 
   /**
@@ -291,36 +407,16 @@ export class BackupService {
   /**
    * Export all data as JSON for backup
    */
-  exportAllData(db: any): string {
-    const tables = [
-      'branches', 'users', 'students', 'programs', 'courses',
-      'semesters', 'enrollments', 'payments', 'announcements',
-      'academic_calendars', 'audit_logs', 'fee_structures',
-      'attendance', 'scholarships', 'invoices'
-    ];
-
+  async exportAllData(db: any): Promise<string> {
     const exportData: any = {
       exportDate: new Date().toISOString(),
       version: '1.0',
       tables: {}
     };
 
-    for (const table of tables) {
+    for (const table of BACKUP_TABLES) {
       try {
-        // SECURITY: Strict whitelist for table names in dynamic SQL
-        const allowedTables = [
-          'branches', 'users', 'students', 'programs', 'courses',
-          'semesters', 'enrollments', 'payments', 'announcements',
-          'academic_calendars', 'audit_logs', 'fee_structures',
-          'attendance', 'scholarships', 'invoices'
-        ];
-        
-        if (!allowedTables.includes(table)) {
-          console.warn(`[SECURITY] Prevented unsafe dynamic SQL in exportAllData: ${table}`);
-          continue;
-        }
-
-        exportData.tables[table] = db.prepare(`SELECT * FROM ${table}`).all();
+        exportData.tables[table] = await db.all(`SELECT * FROM ${table}`);
       } catch (error) {
         console.error(`Failed to export table ${table}:`, error);
         exportData.tables[table] = [];

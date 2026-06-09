@@ -101,7 +101,7 @@
 
 3. **Login to dashboard first** to get your token:
    - Username: `admin`
-   - Password: `admin123`
+   - Password: `nabiot123`
 
 4. **Click "Load from Dashboard"** to auto-fill token
 
@@ -160,7 +160,7 @@ fetch('/api/auth/forgot-password', {
 # First login to get token
 curl -X POST http://localhost:3000/api/auth/login ^
   -H "Content-Type: application/json" ^
-  -d "{\"username\":\"admin\",\"password\":\"admin123\"}"
+  -d "{\"username\":\"admin\",\"password\":\"nabiot123\"}"
 
 # Use the token from response
 curl -X POST http://localhost:3000/api/sms/send ^
@@ -329,7 +329,7 @@ POST /api/auth/reset-password
 
 | Role | Username | Password |
 |------|----------|----------|
-| Super Admin | `admin` | `admin123` |
+| Super Admin | `admin` | `nabiot123` |
 
 ---
 

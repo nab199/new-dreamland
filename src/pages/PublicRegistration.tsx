@@ -14,7 +14,6 @@ import {
   ShieldCheck,
   Send,
   CheckCircle2,
-  Lock,
   ArrowRight
 } from 'lucide-react';
 
@@ -27,12 +26,13 @@ export default function PublicRegistration() {
   const [branches, setBranches] = useState<any[]>([]);
   const [programs, setPrograms] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(false);
+  const [registrationReceipt, setRegistrationReceipt] = useState<{ applicationId: number; status: string; paymentStatus: string } | null>(null);
   
   const [formData, setFormData] = useState({
-    full_name: '', birth_date: '', region: '', zone: '', woreda: '', kebele: '',
+    given_name: '', father_name: '', grandfather_name: '', birth_date: '', region: '', zone: '', woreda: '', kebele: '',
     phone: '', emergency_name: '', emergency_phone: '',
     program_id: '', program_degree: '', student_type: '', branch_id: '',
-    previous_grade: '', password: '', confirm_password: ''
+    previous_grade: ''
   });
 
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -69,17 +69,16 @@ export default function PublicRegistration() {
     const newErrors: Record<string, string> = {};
     
     if (currentStep === 1) {
-      if (!formData.full_name) newErrors.full_name = 'Full name is required';
+      if (!formData.given_name) newErrors.given_name = 'Name is required';
+      if (!formData.father_name) newErrors.father_name = "Father's name is required";
+      if (!formData.grandfather_name) newErrors.grandfather_name = "Grandfather's name is required";
       if (!formData.phone) newErrors.phone = 'Phone number is required';
+      if (!formData.birth_date) newErrors.birth_date = 'Birth date (EC) is required';
     } else if (currentStep === 2) {
       if (!formData.program_id) newErrors.program_id = 'Program is required';
       if (!formData.program_degree) newErrors.program_degree = 'Degree level is required';
       if (!formData.branch_id) newErrors.branch_id = 'Branch is required';
       if (!formData.previous_grade) newErrors.previous_grade = 'Previous grade is required';
-    } else if (currentStep === 3) {
-      if (!formData.password) newErrors.password = 'Password is required';
-      if (formData.password !== formData.confirm_password) newErrors.confirm_password = 'Passwords do not match';
-      if (formData.password.length < 8) newErrors.password = 'Password must be at least 8 characters';
     }
     
     setErrors(newErrors);
@@ -88,13 +87,22 @@ export default function PublicRegistration() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!validateStep(3)) return;
+    if (!validateStep(3)) {
+      return;
+    }
     
     setIsLoading(true);
     try {
-      const response = await axios.post('/api/public/register-student', formData);
-      showToast(`Registration successful. Username: ${response.data.username}`, 'success');
-      navigate('/login');
+      const response = await axios.post('/api/public/register-student', {
+        ...formData,
+        full_name: [formData.given_name, formData.father_name, formData.grandfather_name].filter(Boolean).join(' ')
+      });
+      setRegistrationReceipt({
+        applicationId: response.data.application_id,
+        status: response.data.status,
+        paymentStatus: response.data.payment_status
+      });
+      showToast('Application submitted successfully. Please complete payment and wait for admin approval.', 'success');
     } catch (err: any) {
       showToast(err.response?.data?.error || 'Registration failed.', 'error');
     } finally {
@@ -110,6 +118,53 @@ export default function PublicRegistration() {
 
   return (
     <div className="min-h-screen bg-stone-50 py-20 px-6">
+      <AnimatePresence>
+        {registrationReceipt && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4"
+          >
+            <motion.div
+              initial={{ scale: 0.95, y: 20 }}
+              animate={{ scale: 1, y: 0 }}
+              exit={{ scale: 0.95, y: 20 }}
+              className="w-full max-w-md bg-white rounded-[2rem] shadow-2xl border border-stone-100 p-8"
+            >
+              <div className="w-16 h-16 mx-auto mb-5 bg-emerald-100 rounded-full flex items-center justify-center">
+                <CheckCircle2 className="text-emerald-600" size={32} />
+              </div>
+              <h3 className="text-2xl font-black text-stone-900 text-center">Application submitted</h3>
+              <p className="text-stone-500 text-center mt-2">
+                Your data has been sent to the admin queue and is waiting for payment confirmation.
+              </p>
+
+              <div className="mt-6 space-y-3">
+                <div className="rounded-2xl bg-stone-50 border border-stone-200 p-4">
+                  <p className="text-xs uppercase tracking-[0.2em] text-stone-400 font-black">Application ID</p>
+                  <p className="text-xl font-black text-emerald-600 font-mono mt-1">{registrationReceipt.applicationId}</p>
+                </div>
+                <div className="rounded-2xl bg-stone-50 border border-stone-200 p-4">
+                  <p className="text-xs uppercase tracking-[0.2em] text-stone-400 font-black">Payment status</p>
+                  <p className="text-lg font-bold text-stone-900 font-mono mt-1">{registrationReceipt.paymentStatus}</p>
+                </div>
+              </div>
+
+              <button
+                onClick={() => {
+                  setRegistrationReceipt(null);
+                  navigate('/');
+                }}
+                className="mt-8 w-full py-4 bg-emerald-600 text-white rounded-2xl font-bold hover:bg-emerald-700 transition-all"
+              >
+                Back to Home
+              </button>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       <div className="max-w-3xl mx-auto">
         <button 
           onClick={() => navigate('/')} 
@@ -130,11 +185,14 @@ export default function PublicRegistration() {
 
           <div className="p-10 md:p-16">
             <div className="mb-12">
-              <h2 className="text-3xl font-black text-stone-900 mb-2">Apply to Dreamland</h2>
+              <h2 className="text-3xl font-black text-stone-900 mb-2">Register at Dreamland</h2>
               <p className="text-stone-500 font-medium">Step {step} of 3: {
                 step === 1 ? 'Personal Information' : 
-                step === 2 ? 'Academic Choices' : 'Security'
+                step === 2 ? 'Academic Choices' : 'Review'
               }</p>
+              <p className="text-sm text-stone-500 mt-2">
+                Your application will be queued for admin review. Final registration is committed only after payment is confirmed.
+              </p>
             </div>
 
             <form onSubmit={handleSubmit} className="space-y-8">
@@ -148,8 +206,12 @@ export default function PublicRegistration() {
                     className="space-y-6"
                   >
                     <div className="grid md:grid-cols-2 gap-6">
-                      <InputField label="Full Name" name="full_name" icon={User} required formData={formData} setFormData={setFormData} errors={errors} />
-                      <InputField label="Birth Date" name="birth_date" type="date" required formData={formData} setFormData={setFormData} errors={errors} />
+                      <InputField label="Name" name="given_name" icon={User} required formData={formData} setFormData={setFormData} errors={errors} />
+                      <InputField label="Father's Name" name="father_name" icon={User} required formData={formData} setFormData={setFormData} errors={errors} />
+                      <div className="md:col-span-2">
+                        <InputField label="Grandfather's Name" name="grandfather_name" icon={User} required formData={formData} setFormData={setFormData} errors={errors} />
+                      </div>
+                      <InputField label="Birth Date (EC)" name="birth_date" placeholder="DD/MM/YYYY" required formData={formData} setFormData={setFormData} errors={errors} />
                     </div>
 
                     <div className="relative">
@@ -159,7 +221,9 @@ export default function PublicRegistration() {
                         <input 
                           type="tel" 
                           value={formData.phone}
-                          onChange={(e) => setFormData({...formData, phone: e.target.value})}
+                          onChange={(e) => {
+                            setFormData({...formData, phone: e.target.value});
+                          }}
                           className={`w-full pl-12 pr-4 py-4 bg-stone-50 border ${errors.phone ? 'border-red-500' : 'border-stone-200'} rounded-2xl focus:ring-2 focus:ring-emerald-500 outline-none transition-all`}
                           placeholder="+251..."
                           required
@@ -179,7 +243,7 @@ export default function PublicRegistration() {
                       onClick={nextStep}
                       className="w-full py-5 bg-emerald-600 text-white rounded-2xl font-bold text-lg hover:bg-emerald-700 transition-all shadow-xl shadow-emerald-600/20 flex items-center justify-center gap-2"
                     >
-                      Continue to Academics <ArrowRight size={20} />
+                      Continue to Academic Choices <ArrowRight size={20} />
                     </button>
                   </motion.div>
                 )}
@@ -253,7 +317,7 @@ export default function PublicRegistration() {
                         onClick={nextStep}
                         className="flex-[2] py-4 bg-emerald-600 text-white rounded-2xl font-bold text-lg hover:bg-emerald-700 shadow-lg shadow-emerald-600/20"
                       >
-                        Almost Done
+                        Continue to Security
                       </button>
                     </div>
                   </motion.div>
@@ -272,14 +336,24 @@ export default function PublicRegistration() {
                         <ShieldCheck size={32} />
                       </div>
                       <div>
-                        <h4 className="font-bold text-lg">Secure Your Account</h4>
-                        <p className="text-stone-400 text-sm">Create a password to access your student portal later.</p>
+                        <h4 className="font-bold text-lg">Review and Submit</h4>
+                        <p className="text-stone-400 text-sm">The school admin creates the login account after payment is confirmed and the registration is committed.</p>
                       </div>
                     </div>
 
-                    <div className="space-y-6">
-                      <InputField label="Password" name="password" type="password" icon={Lock} required formData={formData} setFormData={setFormData} errors={errors} />
-                      <InputField label="Confirm Password" name="confirm_password" type="password" icon={Lock} required formData={formData} setFormData={setFormData} errors={errors} />
+                    <div className="rounded-[2rem] border border-stone-200 bg-stone-50 p-6 space-y-4">
+                      <div className="flex items-start gap-3">
+                        <CheckCircle2 className="text-emerald-600 shrink-0 mt-0.5" size={18} />
+                        <p className="text-sm text-stone-700">This is an admission application, not a login registration.</p>
+                      </div>
+                      <div className="flex items-start gap-3">
+                        <CheckCircle2 className="text-emerald-600 shrink-0 mt-0.5" size={18} />
+                        <p className="text-sm text-stone-700">Payment must be confirmed by the admissions office before the account is committed.</p>
+                      </div>
+                      <div className="flex items-start gap-3">
+                        <CheckCircle2 className="text-emerald-600 shrink-0 mt-0.5" size={18} />
+                        <p className="text-sm text-stone-700">The admin will create the login credentials after the registration is approved.</p>
+                      </div>
                     </div>
 
                     <div className="flex gap-4 pt-6">
@@ -295,7 +369,7 @@ export default function PublicRegistration() {
                         disabled={isLoading}
                         className="flex-[2] py-4 bg-emerald-600 text-white rounded-2xl font-bold text-lg hover:bg-emerald-700 shadow-xl shadow-emerald-600/30 flex items-center justify-center"
                       >
-                        {isLoading ? <div className="w-6 h-6 border-2 border-white/30 border-t-white rounded-full animate-spin" /> : 'Complete Application'}
+                        {isLoading ? <div className="w-6 h-6 border-2 border-white/30 border-t-white rounded-full animate-spin" /> : 'Submit Application'}
                       </button>
                     </div>
                   </motion.div>

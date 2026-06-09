@@ -1,6 +1,7 @@
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
+import { Helmet } from 'react-helmet-async';
 import {
   GraduationCap,
   BookOpen,
@@ -37,13 +38,68 @@ export default function LandingPage() {
   const navigate = useNavigate();
   const [isMenuOpen, setIsMenuOpen] = React.useState(false);
   const [activeFaq, setActiveFaq] = React.useState<number | null>(null);
+  const [programFilter, setProgramFilter] = React.useState<'all' | 'technology' | 'business' | 'health'>('all');
+  const [subscribeEmail, setSubscribeEmail] = React.useState('');
+  const [subscribePhone, setSubscribePhone] = React.useState('');
+  const [subscribeStatus, setSubscribeStatus] = React.useState<'idle' | 'loading' | 'success' | 'error'>('idle');
+  const [subscribeMessage, setSubscribeMessage] = React.useState('');
+  const isAmharic = i18n.language === 'am';
+
+  const handleSubscribe = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!subscribeEmail && !subscribePhone) return;
+
+    setSubscribeStatus('loading');
+    try {
+      const response = await fetch('/api/public/subscribe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: subscribeEmail, phone: subscribePhone }),
+      });
+      const data = await response.json();
+      if (response.ok) {
+        setSubscribeStatus('success');
+        setSubscribeMessage(data.message);
+        setSubscribeEmail('');
+        setSubscribePhone('');
+      } else {
+        setSubscribeStatus('error');
+        setSubscribeMessage(data.error || 'Failed to subscribe');
+      }
+    } catch (error) {
+      setSubscribeStatus('error');
+      setSubscribeMessage('Connection error. Please try again.');
+    }
+  };
+
+  const navLinks = [
+    { label: 'About', href: '#about' },
+    { label: 'Programs', href: '#programs' },
+    { label: 'AI Learning', href: '#ai-learning' },
+    { label: 'Contact', href: '#contact' },
+  ];
+
+  const footerLinks = [
+    { label: 'Programs', href: '#programs' },
+    { label: 'Admissions', href: '/public-registration' },
+    { label: 'Student Portal', href: '/login' },
+    { label: 'About Us', href: '#about' },
+    { label: 'FAQ', href: '#faq' },
+  ];
+
+  const socialLinks = [
+    { label: 'About section', href: '#about' },
+    { label: 'Programs section', href: '#programs' },
+    { label: 'AI learning section', href: '#ai-learning' },
+    { label: 'Contact section', href: '#contact' },
+  ];
 
   const toggleLanguage = () => {
     const newLang = i18n.language === 'en' ? 'am' : 'en';
     i18n.changeLanguage(newLang);
   };
 
-  const stats = [
+const stats = [
     { label: t('stats_students'), value: '5,000+', icon: Users },
     { label: t('stats_programs'), value: '15+', icon: BookOpen },
     { label: t('stats_employment'), value: '94%', icon: BadgeCheck },
@@ -80,56 +136,92 @@ export default function LandingPage() {
 
   const faqs = [
     {
-      q: "What are the admission requirements?",
-      a: "Admission requirements vary by program. Generally, for undergraduate degrees, you need to have completed secondary education with a passing score on the national entrance exam. Specific document requirements are listed during the application process."
+      q: "What documents do I need to apply?",
+      a: "Most applicants should prepare their grade 12 transcript, national exam results, identification documents, passport-size photos, and any program-specific supporting documents. The registration form guides you through each required upload before submission."
     },
     {
-      q: "How can I pay my registration fees?",
-      a: "We support multiple payment methods including online payments via Chapa (using Telebirr, CBEBirr, Cards) and bank receipt verification for CBE (Commercial Bank of Ethiopia)."
+      q: "How do I choose the right program?",
+      a: "Start with your career goal, preferred study mode, and academic background. Use the program finder below to compare fields such as technology, business, and health, then apply for the option that best matches your interests and qualifications."
+    },
+    {
+      q: "Can I study in weekend or flexible mode?",
+      a: "Yes. Some programs are offered in flexible formats such as weekend or regular schedules. Availability depends on the program, so applicants should review the listed study mode before applying."
+    },
+    {
+      q: "What happens after I submit my application?",
+      a: "After submission, your application is reviewed by the admissions team. If your documents are complete and you meet the entry requirements, you will be contacted for the next step and guided through confirmation and enrollment."
     },
     {
       q: "Is Dreamland College accredited?",
-      a: "Yes, Dreamland College is fully accredited by the Ministry of Education of Ethiopia for all programs we offer."
-    },
-    {
-      q: "Can I manage my studies via mobile?",
-      a: "Absolutely! Our official mobile app allows students to view schedules, check grades, make payments, and receive important notifications directly on their smartphones."
+      a: "Yes, Dreamland College is accredited for the programs it offers. Applicants can confirm program availability, entry requirements, and official admission guidance directly through the college during the application process."
     }
   ];
 
   const programs = [
     {
       title: 'Computer Science',
+      category: 'technology',
       level: 'BSc Degree',
       duration: '4 Years',
       format: 'Full-time',
-      image: 'https://images.unsplash.com/photo-1517694712202-14dd9538aa97?auto=format&fit=crop&w=800&q=80',
+      image: 'https://images.unsplash.com/photo-1573164713714-d95e436ab8d6?auto=format&fit=crop&w=800&q=80',
     },
     {
       title: 'Business Administration',
+      category: 'business',
       level: 'BA Degree',
       duration: '4 Years',
       format: 'Weekend / Regular',
-      image: 'https://images.unsplash.com/photo-1454165833767-027ff33026b6?auto=format&fit=crop&w=800&q=80',
+      image: 'https://images.unsplash.com/photo-1573497019940-1c28c88b4f3e?auto=format&fit=crop&w=800&q=80',
     },
     {
       title: 'Accounting & Finance',
-      level: 'BA Degree',
+      category: 'business',
+      level: 'BSc Degree',
       duration: '4 Years',
-      format: 'Full-time',
-      image: 'https://images.unsplash.com/photo-1554224155-6726b3ff858f?auto=format&fit=crop&w=800&q=80',
+      format: 'Weekend / Regular',
+      image: 'https://images.unsplash.com/photo-1542744173-8e7e53415bb0?auto=format&fit=crop&w=800&q=80',
     },
     {
-      title: 'Public Health',
+      title: 'Health & Medical Sciences',
+      category: 'health',
       level: 'BSc Degree',
       duration: '4 Years',
       format: 'Full-time',
-      image: 'https://images.unsplash.com/photo-1576091160399-112ba8d25d1d?auto=format&fit=crop&w=800&q=80',
+      image: 'https://images.unsplash.com/photo-1576091160550-2173dba999ef?auto=format&fit=crop&w=800&q=80',
+    },
+    {
+      title: 'Engineering',
+      category: 'technology',
+      level: 'BSc Degree',
+      duration: '5 Years',
+      format: 'Full-time',
+      image: 'https://images.unsplash.com/photo-1581091226825-a6a2a5aee158?auto=format&fit=crop&w=800&q=80',
+    },
+    {
+      title: 'Nursing',
+      category: 'health',
+      level: 'BSc Degree',
+      duration: '4 Years',
+      format: 'Full-time',
+      image: 'https://images.unsplash.com/photo-1584515868428-f9c7d425b44d?auto=format&fit=crop&w=800&q=80',
     },
   ];
 
+  const filteredPrograms = programFilter === 'all'
+    ? programs
+    : programs.filter((program) => program.category === programFilter);
+
   return (
     <div className="min-h-screen bg-white font-sans selection:bg-emerald-100 selection:text-emerald-900">
+      <Helmet>
+        <title>{isAmharic ? 'ድሪምላንድ ኮሌጅ - የኢትዮጵያ የላቀ ትምህርት' : 'Dreamland College - Excellence in Higher Education'}</title>
+        <meta name="description" content={isAmharic ? 'ድሪምላንድ ኮሌጅ - የኢትዮጵያ አድራሻቸው የሆኑ የምርት ፕሮግራሞች፣ ዘናም የሆነ ትምህርት እና ተማሪ-ያሰባሰበ የላቀ ትምህርት ይሰጣል።' : 'Dreamland College - Accredited degree programs, modern learning, and student-centered higher education in Ethiopia.'} />
+        <meta property="og:title" content={isAmharic ? 'ድሪምላንድ ኮሌጅ - የኢትዮጵያ የላቀ ትምህርት' : 'Dreamland College - Excellence in Higher Education'} />
+        <meta property="og:description" content={isAmharic ? 'የኢትዮጵያ አድራሻቸው የሆኑ የምርት ፕሮግራሞች፣ ዘናም የሆነ ትምህርት እና ተማሪ-ያሰባሰበ የላቀ ትምህርት ይሰጣል።' : 'Dreamland College - Accredited degree programs, modern learning, and student-centered higher education in Ethiopia.'} />
+        <link rel="alternate" hrefLang="en" href="https://dreamlandcollege.edu.et/" />
+        <link rel="alternate" hrefLang="am" href="https://dreamlandcollege.edu.et/?lang=am" />
+      </Helmet>
       {/* Navigation */}
       <nav className="fixed top-0 w-full bg-white/70 backdrop-blur-xl z-50 border-b border-stone-100 transition-all duration-300">
         <div className="max-w-7xl mx-auto px-6 h-20 flex items-center justify-between">
@@ -147,13 +239,13 @@ export default function LandingPage() {
           </div>
 
           <div className="hidden lg:flex items-center gap-10">
-            {['About', 'Programs', 'AI Learning', 'Contact'].map((item) => (
+            {navLinks.map((item) => (
               <a 
-                key={item}
-                href={`#${item.toLowerCase().replace(' ', '-')}`} 
+                key={item.label}
+                href={item.href} 
                 className="text-sm font-semibold text-stone-600 hover:text-emerald-600 transition-colors relative group"
               >
-                {item}
+                {item.label}
                 <span className="absolute -bottom-1 left-0 w-0 h-0.5 bg-emerald-600 transition-all group-hover:w-full"></span>
               </a>
             ))}
@@ -199,14 +291,14 @@ export default function LandingPage() {
               className="lg:hidden bg-white border-b border-stone-100 overflow-hidden"
             >
               <div className="flex flex-col p-6 space-y-4">
-                {['About', 'Programs', 'AI Learning', 'Contact'].map((item) => (
+                {navLinks.map((item) => (
                   <a
-                    key={item}
-                    href={`#${item.toLowerCase().replace(' ', '-')}`}
+                    key={item.label}
+                    href={item.href}
                     onClick={() => setIsMenuOpen(false)}
                     className="text-lg font-bold text-stone-700 py-3 border-b border-stone-50 flex items-center justify-between"
                   >
-                    {item}
+                    {item.label}
                     <ArrowRight size={18} className="text-stone-300" />
                   </a>
                 ))}
@@ -238,7 +330,7 @@ export default function LandingPage() {
       </nav>
 
       {/* Hero Section */}
-      <section className="relative pt-40 pb-20 px-6 overflow-hidden">
+      <section id="about" className="relative pt-40 pb-20 px-6 overflow-hidden">
         {/* Background Elements */}
         <div className="absolute top-0 left-0 w-full h-full -z-10 bg-[radial-gradient(circle_at_top_right,_rgba(16,185,129,0.08),_transparent_40%),radial-gradient(circle_at_bottom_left,_rgba(16,185,129,0.05),_transparent_40%)]" />
         <div className="absolute top-1/4 right-0 w-96 h-96 bg-emerald-100/30 rounded-full blur-3xl -z-10 animate-pulse" />
@@ -259,11 +351,11 @@ export default function LandingPage() {
             </div>
             
             <h1 className="text-6xl md:text-7xl font-black text-stone-900 leading-[1.05] mb-8">
-              Shape Your Future at <span className="text-transparent bg-clip-text bg-gradient-to-r from-emerald-600 to-teal-500">Dreamland.</span>
+              Build Your Future at <span className="text-transparent bg-clip-text bg-gradient-to-r from-emerald-600 to-teal-500">Dreamland College.</span>
             </h1>
             
             <p className="text-xl text-stone-600 mb-10 leading-relaxed max-w-xl">
-              {t('mission_text')} Ethiopia's premier AI-integrated college offering world-class degree programs and career-ready skills.
+              {t('mission_text')} Discover accredited degree programs, supportive faculty, flexible study options, and a modern campus experience designed for ambitious students across Ethiopia.
             </p>
 
             <div className="flex flex-col sm:flex-row gap-5 mb-12">
@@ -288,9 +380,14 @@ export default function LandingPage() {
 
             <div className="flex items-center gap-6">
               <div className="flex -space-x-4">
-                {[1, 2, 3, 4].map((i) => (
+                {[
+                  "https://images.unsplash.com/photo-1531123897727-8f129e16fd3c?auto=format&fit=crop&w=150&h=150&q=80",
+                  "https://images.unsplash.com/photo-1529156069898-49953e39b3ac?auto=format&fit=crop&w=150&h=150&q=80",
+                  "https://images.unsplash.com/photo-1488426862026-3ee34a7d66df?auto=format&fit=crop&w=150&h=150&q=80",
+                  "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=150&h=150&q=80"
+                ].map((url, i) => (
                   <div key={i} className="w-12 h-12 rounded-full border-4 border-white overflow-hidden bg-stone-100">
-                    <img src={`https://i.pravatar.cc/150?u=${i + 10}`} alt="Student" className="w-full h-full object-cover" />
+                    <img src={url} alt="Student" width="48" height="48" loading="lazy" className="w-full h-full object-cover" />
                   </div>
                 ))}
               </div>
@@ -309,23 +406,69 @@ export default function LandingPage() {
             transition={{ duration: 0.8, delay: 0.2 }}
             className="relative"
           >
-            {/* Hero Image Container */}
-            <div className="relative z-10 rounded-[2.5rem] overflow-hidden shadow-2xl border-8 border-white">
-              <img
-                src="https://images.unsplash.com/photo-1523240795612-9a054b0db644?auto=format&fit=crop&w=1200&q=80"
-                alt="Dreamland Students"
-                className="w-full aspect-[4/5] object-cover"
-              />
-              <div className="absolute inset-0 bg-gradient-to-t from-emerald-900/80 via-transparent to-transparent" />
-              <div className="absolute bottom-10 left-10 right-10 text-white">
-                <div className="flex items-center gap-3 mb-4">
-                  <div className="w-10 h-10 rounded-full bg-emerald-500 flex items-center justify-center">
-                    <CheckCircle2 size={24} />
-                  </div>
-                  <p className="font-black text-xl leading-tight">Ministry of Education<br/>Accredited</p>
+            {/* Hero Visual Collage */}
+            <div className="relative">
+              <div className="absolute -top-6 -left-6 right-10 bottom-8 rounded-[3rem] bg-gradient-to-br from-emerald-200/60 via-white to-blue-100/60 blur-2xl" />
+
+              <div className="relative z-10 rounded-[2.75rem] overflow-hidden shadow-2xl border-8 border-white bg-white">
+                <img
+                  src="https://images.unsplash.com/photo-1523050335392-938ad1c39a8f?auto=format&fit=crop&w=1200&q=80"
+                  alt="Dreamland students on campus"
+                  width="600"
+                  height="750"
+                  loading="eager"
+                  className="w-full aspect-[4/5] object-cover"
+                />
+                <div className="absolute inset-0 bg-gradient-to-t from-emerald-950/85 via-emerald-950/20 to-transparent" />
+
+                <div className="absolute top-6 left-6 inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white/90 backdrop-blur-md text-stone-900 text-[11px] font-black uppercase tracking-[3px] shadow-lg">
+                  <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                  Campus Life
                 </div>
-                <p className="text-emerald-50/80 text-sm leading-relaxed max-w-xs italic font-medium">
-                  "The AI-powered grade predictor helped me identify my weak areas early in the semester. Truly revolutionary!"
+
+                <div className="absolute bottom-10 left-10 right-10 text-white">
+                  <div className="flex items-center gap-3 mb-4">
+                    <div className="w-10 h-10 rounded-full bg-emerald-500 flex items-center justify-center">
+                      <CheckCircle2 size={24} />
+                    </div>
+                    <p className="font-black text-xl leading-tight">Ministry of Education<br />Accredited</p>
+                  </div>
+                  <p className="text-emerald-50/80 text-sm leading-relaxed max-w-xs italic font-medium">
+                    "Dreamland gave me practical skills, supportive instructors, and the confidence to prepare for my career."
+                  </p>
+                </div>
+              </div>
+
+              <div className="absolute -left-10 bottom-10 z-20 w-44 rounded-[1.75rem] overflow-hidden shadow-2xl border-4 border-white bg-stone-100">
+                <img
+                  src="https://images.unsplash.com/photo-1522202176988-66273c2fd55f?auto=format&fit=crop&w=600&q=80"
+                  alt="Students studying together"
+                  width="220"
+                  height="280"
+                  loading="lazy"
+                  className="w-full h-full object-cover aspect-[4/5]"
+                />
+              </div>
+
+              <div className="absolute -right-6 top-10 z-20 max-w-[220px] rounded-[1.75rem] border border-white/70 bg-white/90 backdrop-blur-md shadow-2xl p-5">
+                <div className="flex items-center gap-3 mb-3">
+                  <div className="w-12 h-12 rounded-2xl overflow-hidden border-2 border-emerald-100 bg-stone-100">
+                    <img
+                      src="https://images.unsplash.com/photo-1497486751825-1233686d5d80?auto=format&fit=crop&w=200&q=80"
+                      alt="College building"
+                      width="48"
+                      height="48"
+                      loading="lazy"
+                      className="w-full h-full object-cover"
+                    />
+                  </div>
+                  <div>
+                    <p className="text-[11px] font-black uppercase tracking-[3px] text-emerald-600">Modern Campus</p>
+                    <p className="text-sm font-black text-stone-900">Learning spaces that feel alive</p>
+                  </div>
+                </div>
+                <p className="text-xs text-stone-500 leading-relaxed">
+                  A cleaner, more visual hero with real student and campus photography layered into the story.
                 </p>
               </div>
             </div>
@@ -339,8 +482,8 @@ export default function LandingPage() {
               <div className="w-12 h-12 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center mb-4">
                 <Brain size={28} />
               </div>
-              <h4 className="font-black text-stone-900 text-sm mb-1">AI Grade Predictor</h4>
-              <p className="text-[11px] text-stone-500 leading-tight">Predicting student outcomes with 94% accuracy.</p>
+              <h4 className="font-black text-stone-900 text-sm mb-1">Smart Learning Support</h4>
+              <p className="text-[11px] text-stone-500 leading-tight">Digital tools that help students stay on track and succeed.</p>
               <div className="mt-3 h-1.5 w-full bg-stone-100 rounded-full overflow-hidden">
                 <motion.div 
                   initial={{ width: 0 }}
@@ -410,13 +553,13 @@ export default function LandingPage() {
           <div className="max-w-3xl mb-16">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-[10px] font-black uppercase tracking-[3px] mb-6">
               <Brain size={12} />
-              AI-First Campus
+              Smart Campus Experience
             </div>
             <h2 className="text-4xl md:text-5xl font-black mb-6 leading-tight">
               {t('ai_title')}
             </h2>
             <p className="text-xl text-stone-400 leading-relaxed">
-              {t('ai_subtitle')} We are the first college in Ethiopia to integrate predictive AI to support student success.
+              {t('ai_subtitle')} From admissions to advising, Dreamland College uses modern digital tools to make learning more responsive, accessible, and student-centered.
             </p>
           </div>
 
@@ -485,8 +628,8 @@ export default function LandingPage() {
           <div className="flex flex-col md:flex-row md:items-end justify-between mb-16 gap-8">
             <div className="max-w-2xl">
               <h2 className="text-sm font-black text-emerald-600 uppercase tracking-[5px] mb-4">Academics</h2>
-              <p className="text-4xl md:text-5xl font-black text-stone-900 mb-6">Explore Our Accredited Programs</p>
-              <p className="text-lg text-stone-600">Built for the Ethiopian job market and international standards.</p>
+              <p className="text-4xl md:text-5xl font-black text-stone-900 mb-6">Explore Programs That Match Your Ambition</p>
+              <p className="text-lg text-stone-600">Career-focused degrees shaped by industry demand, academic rigor, and real-world relevance.</p>
             </div>
             <motion.button
               whileHover={{ x: 10 }}
@@ -497,8 +640,40 @@ export default function LandingPage() {
             </motion.button>
           </div>
 
+          <div className="mb-12 rounded-[2rem] bg-white border border-stone-200 p-6 md:p-8 shadow-sm">
+            <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
+              <div className="max-w-2xl">
+                <p className="text-xs font-black uppercase tracking-[4px] text-emerald-600 mb-3">Program Finder</p>
+                <h3 className="text-2xl md:text-3xl font-black text-stone-900 mb-3">Find a program by field</h3>
+                <p className="text-stone-600 leading-relaxed">
+                  Filter the available options to quickly focus on the academic path that fits your interests.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-3">
+                {[
+                  { key: 'all', label: 'All Programs' },
+                  { key: 'technology', label: 'Technology' },
+                  { key: 'business', label: 'Business' },
+                  { key: 'health', label: 'Health' },
+                ].map((filter) => (
+                  <button
+                    key={filter.key}
+                    onClick={() => setProgramFilter(filter.key as 'all' | 'technology' | 'business' | 'health')}
+                    className={`px-5 py-3 rounded-2xl text-sm font-black transition-all border ${
+                      programFilter === filter.key
+                        ? 'bg-emerald-600 text-white border-emerald-600 shadow-lg shadow-emerald-600/20'
+                        : 'bg-stone-50 text-stone-700 border-stone-200 hover:border-emerald-300 hover:text-emerald-700'
+                    }`}
+                  >
+                    {filter.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
           <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-8">
-            {programs.map((prog, i) => (
+            {filteredPrograms.map((prog, i) => (
               <motion.div
                 key={i}
                 initial={{ opacity: 0, y: 30 }}
@@ -512,6 +687,9 @@ export default function LandingPage() {
                   <img
                     src={prog.image}
                     alt={prog.title}
+                    width="400"
+                    height="533"
+                    loading="lazy"
                     className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-700"
                   />
                   <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent opacity-60 group-hover:opacity-80 transition-opacity" />
@@ -522,6 +700,7 @@ export default function LandingPage() {
                   </div>
                   <div className="absolute bottom-8 left-8 right-8 text-white transform group-hover:-translate-y-2 transition-transform">
                     <h4 className="text-2xl font-black mb-2 leading-tight">{prog.title}</h4>
+                    <p className="text-[11px] uppercase tracking-[3px] text-emerald-200 font-bold mb-2">{prog.category}</p>
                     <p className="text-white/70 text-sm font-bold flex items-center gap-2">
                       <Clock3 size={16} /> {prog.duration} • {prog.format}
                     </p>
@@ -530,6 +709,13 @@ export default function LandingPage() {
               </motion.div>
             ))}
           </div>
+
+          {filteredPrograms.length === 0 && (
+            <div className="mt-8 rounded-[2rem] border border-dashed border-stone-300 bg-white p-10 text-center">
+              <p className="text-lg font-black text-stone-900 mb-2">No programs match this filter yet</p>
+              <p className="text-stone-600">Add more programs in this category or switch to another field.</p>
+            </div>
+          )}
         </div>
       </section>
 
@@ -539,11 +725,18 @@ export default function LandingPage() {
           <div className="absolute top-0 right-0 w-[400px] h-[400px] bg-white/10 rounded-full blur-[100px] -z-0" />
           
           <div className="flex-1 relative z-10 text-center lg:text-left">
+            <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white/20 backdrop-blur-md text-white text-xs font-black uppercase tracking-widest mb-8 border border-white/20">
+              <span className="relative flex h-2 w-2">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-white opacity-75"></span>
+                <span className="relative inline-flex rounded-full h-2 w-2 bg-white"></span>
+              </span>
+              Mobile App Coming Soon
+            </div>
             <h2 className="text-4xl md:text-6xl font-black mb-8 leading-tight">
               {t('mobile_app_title')}
             </h2>
             <p className="text-xl text-emerald-50/80 leading-relaxed mb-12 max-w-xl">
-              {t('mobile_app_desc')} Our digital-first approach means you never lose track of your progress.
+              {t('mobile_app_desc')} The mobile app is coming soon. Access schedules, updates, grades, and key student services wherever you are.
             </p>
             <div className="flex flex-wrap gap-4 justify-center lg:justify-start">
               <button className="bg-white text-emerald-900 px-8 py-4 rounded-2xl font-black flex items-center gap-3 hover:bg-emerald-50 transition-colors shadow-xl shadow-emerald-900/20">
@@ -599,11 +792,11 @@ export default function LandingPage() {
       </section>
 
       {/* FAQ Section */}
-      <section className="py-24 px-6 bg-stone-50">
+      <section id="faq" className="py-24 px-6 bg-stone-50">
         <div className="max-w-4xl mx-auto">
           <div className="text-center mb-16">
             <h2 className="text-sm font-black text-emerald-600 uppercase tracking-[5px] mb-4">Questions</h2>
-            <p className="text-4xl font-black text-stone-900">Frequently Asked</p>
+            <p className="text-4xl font-black text-stone-900">Student & Applicant FAQ</p>
           </div>
 
           <div className="space-y-4">
@@ -646,17 +839,17 @@ export default function LandingPage() {
       <section className="py-24 px-6 bg-white overflow-hidden relative">
         <div className="max-w-7xl mx-auto text-center relative z-10">
           <h2 className="text-5xl md:text-7xl font-black text-stone-900 mb-8 leading-tight">
-            Ready to Start Your <br/> <span className="text-emerald-600">Educational Journey?</span>
+            Ready to Join <br/> <span className="text-emerald-600">Dreamland College?</span>
           </h2>
           <p className="text-xl text-stone-600 mb-12 max-w-2xl mx-auto">
-            Join thousands of successful graduates who have built their careers with Dreamland College. Online application takes less than 5 minutes.
+            Begin your application today and take the next step toward a respected degree, practical skills, and a stronger future.
           </p>
           <div className="flex flex-col sm:flex-row gap-6 justify-center">
             <button
               onClick={() => navigate('/public-registration')}
               className="px-12 py-6 bg-emerald-600 text-white rounded-[2rem] font-black text-xl hover:bg-emerald-700 transition-all shadow-2xl shadow-emerald-600/30 active:scale-95 flex items-center justify-center gap-3"
             >
-              Apply Online Now
+              Register Now
               <ArrowRight size={24} />
             </button>
             <button
@@ -674,7 +867,7 @@ export default function LandingPage() {
       </section>
 
       {/* Footer */}
-      <footer className="bg-stone-900 text-white pt-24 pb-12 px-6">
+      <footer id="contact" className="bg-stone-900 text-white pt-24 pb-12 px-6">
         <div className="max-w-7xl mx-auto">
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-16 mb-20">
             <div className="col-span-1 lg:col-span-1">
@@ -688,11 +881,11 @@ export default function LandingPage() {
                 </div>
               </div>
               <p className="text-stone-400 mb-8 leading-relaxed">
-                Empowering Ethiopia's future through quality higher education, innovation, and digital-first learning experiences.
+                Dreamland College is committed to academic excellence, practical training, and student success for the next generation of Ethiopian professionals.
               </p>
               <div className="flex gap-4">
                 {[Facebook, Twitter, Instagram, Linkedin].map((Icon, i) => (
-                  <a key={i} href="#" className="w-10 h-10 rounded-xl bg-white/5 flex items-center justify-center hover:bg-emerald-600 hover:scale-110 transition-all">
+                  <a key={i} href={socialLinks[i].href} aria-label={socialLinks[i].label} className="w-10 h-10 rounded-xl bg-white/5 flex items-center justify-center hover:bg-emerald-600 hover:scale-110 transition-all">
                     <Icon size={18} />
                   </a>
                 ))}
@@ -702,11 +895,11 @@ export default function LandingPage() {
             <div>
               <h4 className="font-black mb-8 text-white uppercase tracking-[3px] text-xs">Quick Links</h4>
               <ul className="space-y-4">
-                {['Programs', 'Admissions', 'Student Portal', 'About Us', 'News & Events'].map(item => (
-                  <li key={item}>
-                    <a href="#" className="text-stone-400 hover:text-emerald-500 transition-colors flex items-center gap-2 group">
+                {footerLinks.map(item => (
+                  <li key={item.label}>
+                    <a href={item.href} className="text-stone-400 hover:text-emerald-500 transition-colors flex items-center gap-2 group">
                       <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 opacity-0 group-hover:opacity-100 transition-opacity" />
-                      {item}
+                      {item.label}
                     </a>
                   </li>
                 ))}
@@ -748,16 +941,36 @@ export default function LandingPage() {
 
             <div>
               <h4 className="font-black mb-8 text-white uppercase tracking-[3px] text-xs">Newsletter</h4>
-              <p className="text-stone-400 text-sm mb-6">Stay updated with our latest news and program offerings.</p>
-              <form className="space-y-3" onSubmit={(e) => e.preventDefault()}>
+              <p className="text-stone-400 text-sm mb-6">Stay updated with our latest news and program offerings. Subscribe with email or phone for marketing updates.</p>
+              <form className="space-y-3" onSubmit={handleSubscribe}>
                 <input
                   type="email"
-                  placeholder="Enter your email"
+                  placeholder="Enter your email address"
+                  value={subscribeEmail}
+                  onChange={(e) => setSubscribeEmail(e.target.value)}
                   className="w-full bg-white/5 border border-white/10 rounded-xl px-5 py-4 text-sm focus:outline-none focus:border-emerald-500 transition-colors"
                 />
-                <button className="w-full bg-emerald-600 text-white font-black py-4 rounded-xl hover:bg-emerald-700 transition-all shadow-lg shadow-emerald-600/10">
-                  Subscribe Now
+                <input
+                  type="tel"
+                  placeholder="Enter your phone number (optional)"
+                  value={subscribePhone}
+                  onChange={(e) => setSubscribePhone(e.target.value)}
+                  className="w-full bg-white/5 border border-white/10 rounded-xl px-5 py-4 text-sm focus:outline-none focus:border-emerald-500 transition-colors"
+                />
+                <button 
+                  disabled={subscribeStatus === 'loading'}
+                  className="w-full bg-emerald-600 text-white font-black py-4 rounded-xl hover:bg-emerald-700 transition-all shadow-lg shadow-emerald-600/10 disabled:opacity-50"
+                >
+                  {subscribeStatus === 'loading' ? 'Subscribing...' : 'Subscribe Now'}
                 </button>
+                {subscribeMessage && (
+                  <p className={`text-xs mt-2 ${subscribeStatus === 'success' ? 'text-emerald-400' : 'text-rose-400'}`}>
+                    {subscribeMessage}
+                  </p>
+                )}
+                <p className="text-[11px] text-stone-500">
+                  Provide email, phone, or both. We will store subscribers in the marketing database for follow-up campaigns.
+                </p>
               </form>
             </div>
           </div>

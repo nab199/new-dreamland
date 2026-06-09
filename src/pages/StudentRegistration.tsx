@@ -14,9 +14,10 @@ export default function StudentRegistration() {
   const [programs, setPrograms] = useState<any[]>([]);
   const [isAddressOpen, setIsAddressOpen] = useState(true);
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [registrationReceipt, setRegistrationReceipt] = useState<{ studentId: string; username: string } | null>(null);
   
   const [formData, setFormData] = useState({
-    full_name: '', birth_year: '', region: '', zone: '', woreda: '', kebele: '',
+    given_name: '', father_name: '', grandfather_name: '', birth_year: '', region: '', zone: '', woreda: '', kebele: '',
     phone: '', emergency_name: '', emergency_phone: '',
     program_id: '', program_degree: '', student_type: '', branch_id: '', status: 'Active',
     educational_history: '', previous_grade: '', password: ''
@@ -29,10 +30,9 @@ export default function StudentRegistration() {
 
   useEffect(() => {
     const fetchData = async () => {
-      const headers = { Authorization: `Bearer ${token}` };
       const [bRes, pRes] = await Promise.all([
-        axios.get('/api/branches', { headers }),
-        axios.get('/api/programs', { headers })
+        axios.get('/api/branches'),
+        axios.get('/api/programs')
       ]);
       setBranches(bRes.data);
       setPrograms(pRes.data);
@@ -53,7 +53,9 @@ export default function StudentRegistration() {
 
   const validate = () => {
     const newErrors: Record<string, string> = {};
-    if (!formData.full_name) newErrors.full_name = 'Full name is required';
+    if (!formData.given_name) newErrors.given_name = 'Name is required';
+    if (!formData.father_name) newErrors.father_name = "Father's name is required";
+    if (!formData.grandfather_name) newErrors.grandfather_name = "Grandfather's name is required";
     if (!formData.birth_year) newErrors.birth_year = 'Birth year is required';
     if (!formData.phone) newErrors.phone = 'Phone number is required';
     if (!formData.program_id) newErrors.program_id = 'Program is required';
@@ -68,15 +70,17 @@ export default function StudentRegistration() {
     if (!validate()) return;
     
     try {
-      await axios.post('/api/students', { 
+      const response = await axios.post('/api/students', { 
         ...formData,
+        full_name: [formData.given_name, formData.father_name, formData.grandfather_name].filter(Boolean).join(' '),
         payment_verified: true,
         payment_amount: 0
-      }, { 
-        headers: { Authorization: `Bearer ${token}` } 
       });
-      showToast('Student registered successfully!', 'success');
-      navigate('/dashboard');
+      setRegistrationReceipt({
+        studentId: response.data.student_id_code,
+        username: response.data.username
+      });
+      showToast(`Student registered successfully. Student ID: ${response.data.student_id_code}`, 'success');
     } catch (err) {
       console.error(err);
       showToast('Failed to register student.', 'error');
@@ -85,6 +89,53 @@ export default function StudentRegistration() {
 
   return (
     <div className="min-h-screen bg-stone-50 p-10">
+      <AnimatePresence>
+        {registrationReceipt && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4"
+          >
+            <motion.div
+              initial={{ scale: 0.95, y: 20 }}
+              animate={{ scale: 1, y: 0 }}
+              exit={{ scale: 0.95, y: 20 }}
+              className="w-full max-w-md bg-white rounded-[2rem] shadow-2xl border border-stone-100 p-8"
+            >
+              <div className="w-16 h-16 mx-auto mb-5 bg-emerald-100 rounded-full flex items-center justify-center">
+                <GraduationCap className="text-emerald-600" size={32} />
+              </div>
+              <h3 className="text-2xl font-black text-stone-900 text-center">Student registered</h3>
+              <p className="text-stone-500 text-center mt-2">
+                The student ID is ready to read out for the demo.
+              </p>
+
+              <div className="mt-6 space-y-3">
+                <div className="rounded-2xl bg-stone-50 border border-stone-200 p-4">
+                  <p className="text-xs uppercase tracking-[0.2em] text-stone-400 font-black">Student ID</p>
+                  <p className="text-xl font-black text-emerald-600 font-mono mt-1">{registrationReceipt.studentId}</p>
+                </div>
+                <div className="rounded-2xl bg-stone-50 border border-stone-200 p-4">
+                  <p className="text-xs uppercase tracking-[0.2em] text-stone-400 font-black">Username</p>
+                  <p className="text-lg font-bold text-stone-900 font-mono mt-1">{registrationReceipt.username}</p>
+                </div>
+              </div>
+
+              <button
+                onClick={() => {
+                  setRegistrationReceipt(null);
+                  navigate('/dashboard');
+                }}
+                className="mt-8 w-full py-4 bg-emerald-600 text-white rounded-2xl font-bold hover:bg-emerald-700 transition-all"
+              >
+                Back to Dashboard
+              </button>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       <button onClick={() => navigate('/dashboard')} className="flex items-center gap-2 text-stone-500 hover:text-emerald-600 mb-6 font-semibold">
         <ChevronLeft size={20} /> Back to Dashboard
       </button>
@@ -93,7 +144,9 @@ export default function StudentRegistration() {
         <h2 className="text-2xl font-bold text-stone-900 mb-8">Student Registration</h2>
         <form onSubmit={handleSubmit} className="space-y-8">
           <div className="grid md:grid-cols-2 gap-6">
-            <InputField label="Full Name" name="full_name" icon={User} required formData={formData} setFormData={setFormData} errors={errors} />
+            <InputField label="Name" name="given_name" icon={User} required formData={formData} setFormData={setFormData} errors={errors} />
+            <InputField label="Father's Name" name="father_name" icon={User} required formData={formData} setFormData={setFormData} errors={errors} />
+            <InputField label="Grandfather's Name" name="grandfather_name" icon={User} required formData={formData} setFormData={setFormData} errors={errors} />
             <InputField label="Birth Year" name="birth_year" type="number" required formData={formData} setFormData={setFormData} errors={errors} />
             
             <div>

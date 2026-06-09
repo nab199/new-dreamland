@@ -43,8 +43,7 @@ export default function ContentAdmin() {
   const fetchStudents = async () => {
     setIsLoading(true);
     try {
-      const headers = { Authorization: `Bearer ${token}` };
-      const response = await axios.get('/api/students', { headers });
+      const response = await axios.get('/api/students');
       setStudents(response.data);
       setFilteredStudents(response.data);
     } catch (err) {
@@ -57,8 +56,7 @@ export default function ContentAdmin() {
 
   const fetchBranches = async () => {
     try {
-      const headers = { Authorization: `Bearer ${token}` };
-      const response = await axios.get('/api/branches', { headers });
+      const response = await axios.get('/api/branches');
       setBranches(response.data);
     } catch (err) {
       console.error('Failed to fetch branches:', err);
@@ -123,8 +121,7 @@ export default function ContentAdmin() {
     if (!editingStudent) return;
     setIsSaving(true);
     try {
-      const headers = { Authorization: `Bearer ${token}` };
-      await axios.put(`/api/students/${editingStudent.id}`, editingStudent, { headers });
+      await axios.put(`/api/students/${editingStudent.id}`, editingStudent);
       showToast('Student updated successfully!', 'success');
       setEditingStudent(null);
       fetchStudents();

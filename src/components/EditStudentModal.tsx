@@ -14,9 +14,7 @@ export default function EditStudentModal({ student, onClose, onUpdate }: any) {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      await axios.put(`/api/students/${student.id}`, formData, { 
-        headers: { Authorization: `Bearer ${token}` } 
-      });
+      await axios.put(`/api/students/${student.id}`, formData);
       onUpdate();
       onClose();
     } catch (err) {

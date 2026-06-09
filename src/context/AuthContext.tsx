@@ -23,16 +23,7 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
-const TOKEN_KEY = 'dreamland_token';
-const USER_KEY = 'dreamland_user';
-const REFRESH_TOKEN_KEY = 'dreamland_refresh_token';
-const TOKEN_EXPIRY_KEY = 'dreamland_token_expiry';
-
-// Check if token is expired
-const isTokenExpired = (expiry: string | null): boolean => {
-  if (!expiry) return true;
-  return new Date(expiry).getTime() < Date.now();
-};
+axios.defaults.withCredentials = true;
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(null);
@@ -41,30 +32,23 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   // Initialize auth state from storage
   useEffect(() => {
-    const initializeAuth = () => {
+    const initializeAuth = async () => {
       try {
-        const savedToken = localStorage.getItem(TOKEN_KEY);
-        const savedUser = localStorage.getItem(USER_KEY);
-        const expiry = localStorage.getItem(TOKEN_EXPIRY_KEY);
-
-        if (savedToken && savedUser && !isTokenExpired(expiry)) {
-          setToken(savedToken);
-          setUser(JSON.parse(savedUser));
-          // Set default axios header
-          axios.defaults.headers.common['Authorization'] = `Bearer ${savedToken}`;
-        } else {
-          // Clear invalid data
-          localStorage.removeItem(TOKEN_KEY);
-          localStorage.removeItem(USER_KEY);
-          localStorage.removeItem(TOKEN_EXPIRY_KEY);
-          localStorage.removeItem(REFRESH_TOKEN_KEY);
+        const meResponse = await axios.get('/api/auth/me');
+        const { token: freshToken, user: freshUser } = meResponse.data;
+        setToken(freshToken);
+        setUser(freshUser);
+      } catch (meError: any) {
+        try {
+          const refreshResponse = await axios.post('/api/auth/refresh');
+          const { token: freshToken, user: freshUser } = refreshResponse.data;
+          setToken(freshToken);
+          setUser(freshUser);
+        } catch (refreshError) {
+          console.error('Auth initialization failed:', meError || refreshError);
+          setToken(null);
+          setUser(null);
         }
-      } catch (e) {
-        console.error('Auth initialization failed:', e);
-        localStorage.removeItem(TOKEN_KEY);
-        localStorage.removeItem(USER_KEY);
-        localStorage.removeItem(TOKEN_EXPIRY_KEY);
-        localStorage.removeItem(REFRESH_TOKEN_KEY);
       } finally {
         setIsLoading(false);
       }
@@ -73,42 +57,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     initializeAuth();
   }, []);
 
-  // Auto-refresh token before expiry (5 minutes buffer)
-  useEffect(() => {
-    if (!token) return;
-
-    const expiry = localStorage.getItem(TOKEN_EXPIRY_KEY);
-    if (!expiry) return;
-
-    const expiryTime = new Date(expiry).getTime();
-    const refreshTime = expiryTime - (5 * 60 * 1000); // 5 minutes before expiry
-    const now = Date.now();
-
-    if (refreshTime > now) {
-      const timeoutId = setTimeout(() => {
-        refreshToken();
-      }, refreshTime - now);
-
-      return () => clearTimeout(timeoutId);
-    }
-  }, [token]);
-
   const login = useCallback((newToken: string, newUser: User, rememberMe: boolean = true) => {
     try {
       setToken(newToken);
       setUser(newUser);
-      
-      if (rememberMe) {
-        localStorage.setItem(TOKEN_KEY, newToken);
-        localStorage.setItem(USER_KEY, JSON.stringify(newUser));
-        
-        // Calculate token expiry (8 hours from now, matching server setting)
-        const expiryTime = new Date(Date.now() + (8 * 60 * 60 * 1000)).toISOString();
-        localStorage.setItem(TOKEN_EXPIRY_KEY, expiryTime);
-      }
-
-      // Set axios default header
-      axios.defaults.headers.common['Authorization'] = `Bearer ${newToken}`;
       
       console.log('Login successful:', newUser.username);
     } catch (e) {
@@ -119,47 +71,26 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const logout = useCallback(async (reason: 'user_initiated' | 'session_expired' | 'unauthorized' = 'user_initiated') => {
     try {
-      // Optionally notify server about logout
-      const currentToken = localStorage.getItem(TOKEN_KEY);
-      if (currentToken) {
+      if (token) {
         await axios.post('/api/auth/logout', { reason }, {
-          headers: { Authorization: `Bearer ${currentToken}` },
-          validateStatus: () => true // Don't throw on error
-        }).catch(() => {}); // Silently fail
+          validateStatus: () => true
+        }).catch(() => {});
       }
     } finally {
       setToken(null);
       setUser(null);
-      localStorage.removeItem(TOKEN_KEY);
-      localStorage.removeItem(USER_KEY);
-      localStorage.removeItem(TOKEN_EXPIRY_KEY);
-      localStorage.removeItem(REFRESH_TOKEN_KEY);
-      delete axios.defaults.headers.common['Authorization'];
       
       console.log('Logout successful:', reason);
     }
-  }, []);
+  }, [token]);
 
   const refreshToken = useCallback(async (): Promise<boolean> => {
     try {
-      const refreshToken = localStorage.getItem(REFRESH_TOKEN_KEY);
-      if (!refreshToken) {
-        await logout('session_expired');
-        return false;
-      }
-
-      const response = await axios.post('/api/auth/refresh', { refreshToken });
+      const response = await axios.post('/api/auth/refresh');
       const { token: newToken, user: newUser } = response.data;
       
       setToken(newToken);
       setUser(newUser);
-      localStorage.setItem(TOKEN_KEY, newToken);
-      localStorage.setItem(USER_KEY, JSON.stringify(newUser));
-      
-      const expiryTime = new Date(Date.now() + (8 * 60 * 60 * 1000)).toISOString();
-      localStorage.setItem(TOKEN_EXPIRY_KEY, expiryTime);
-      
-      axios.defaults.headers.common['Authorization'] = `Bearer ${newToken}`;
       
       console.log('Token refreshed successfully');
       return true;
@@ -174,7 +105,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setUser(prev => {
       if (!prev) return null;
       const updated = { ...prev, ...userData };
-      localStorage.setItem(USER_KEY, JSON.stringify(updated));
       return updated;
     });
   }, []);
@@ -185,7 +115,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     login,
     logout,
     refreshToken,
-    isAuthenticated: !!token && !isTokenExpired(localStorage.getItem(TOKEN_EXPIRY_KEY)),
+    isAuthenticated: !!token,
     isLoading,
     updateProfile,
   };

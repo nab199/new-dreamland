@@ -326,7 +326,7 @@ bcrypt.hash(password, 12);
 // POST /api/auth/login
 {
   "username": "admin",
-  "password": "admin123",
+  "password": "nabiot123",
   "rememberMe": true
 }
 

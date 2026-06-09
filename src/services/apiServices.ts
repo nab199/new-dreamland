@@ -3,24 +3,33 @@ import axios from 'axios';
 // Get API base URL from environment variable or default to /api for same-origin
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '/api';
 
+// Get CSRF token from cookie
+const getCsrfToken = (): string | null => {
+  const value = `; ${document.cookie}`;
+  const parts = value.split(`; csrf-token=`);
+  if (parts.length === 2) return parts.pop()?.split(';').shift() || null;
+  return null;
+};
+
 // Set base configuration
 const api = axios.create({
   baseURL: API_BASE_URL,
   headers: {
     'Content-Type': 'application/json',
   },
-  // Enable credentials for cross-origin requests
-  withCredentials: API_BASE_URL !== '/api',
+  // Always enable credentials for cookie-based auth
+  withCredentials: true,
   // Timeout for requests
-  timeout: 30000, // 30 seconds
+  timeout: 30000,
 });
 
 // Add request interceptor for auth token and error handling
 api.interceptors.request.use(
   (config) => {
-    const token = localStorage.getItem('dreamland_token');
-    if (token) {
-      config.headers.Authorization = `Bearer ${token}`;
+    // Add CSRF token from cookie
+    const csrfToken = getCsrfToken();
+    if (csrfToken) {
+      config.headers['X-CSRF-Token'] = csrfToken;
     }
     
     // Add cache-busting for GET requests when offline
@@ -53,9 +62,7 @@ api.interceptors.response.use(
     }
     
     if (error.response?.status === 401) {
-      // Token expired or invalid
-      localStorage.removeItem('dreamland_token');
-      localStorage.removeItem('dreamland_user');
+      // Session expired or invalid - redirect to login
       window.location.href = '/login';
     }
     
@@ -113,6 +120,41 @@ export const aiService = {
     available_hours?: number;
   }) => {
     const response = await api.post('/ai/study-tips', data);
+    return response.data;
+  },
+
+  /**
+   * Analyze a student's performance trend
+   */
+  analyzePerformanceTrend: async (studentId: number, historicalGrades: number[]) => {
+    const response = await api.post('/ai/analyze-trend', {
+      student_id: studentId,
+      historical_grades: historicalGrades
+    });
+    return response.data;
+  },
+
+  /**
+   * Recommend courses for a student
+   */
+  recommendCourses: async (
+    studentId: number,
+    completedCourses: { courseId: number; grade: number }[],
+    availableCourses: { courseId: number; title: string; difficulty: number }[]
+  ) => {
+    const response = await api.post('/ai/recommend-courses', {
+      student_id: studentId,
+      completed_courses: completedCourses,
+      available_courses: availableCourses
+    });
+    return response.data;
+  },
+
+  /**
+   * Segment students into risk groups
+   */
+  segmentStudents: async (students: any[]) => {
+    const response = await api.post('/ai/segment-students', { students });
     return response.data;
   },
 };

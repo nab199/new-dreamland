@@ -3,8 +3,10 @@ import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ToastProvider } from './context/ToastContext';
 import LoginPage from './pages/LoginPage';
+import SignUpPage from './pages/SignUpPage';
 import Dashboard from './pages/Dashboard';
 import StudentRegistration from './pages/StudentRegistration';
+import StudentRegistrationPage from './pages/StudentRegistrationPage';
 import LandingPage from './pages/LandingPage';
 import PublicRegistration from './pages/PublicRegistration';
 import ProfileSettings from './components/ProfileSettings';
@@ -14,12 +16,7 @@ import './i18n';
 
 const ProtectedRoute = ({ children }: { children: React.ReactNode }) => {
   const { isAuthenticated, isLoading, user, token } = useAuth();
-  const expiry = localStorage.getItem('dreamland_token_expiry');
-  const now = Date.now();
-  const expiryTime = expiry ? new Date(expiry).getTime() : 0;
-  const isExpired = !expiry || expiryTime < now;
-  
-  console.log('ProtectedRoute - isLoading:', isLoading, 'isAuthenticated:', isAuthenticated, 'user:', user?.username, 'token present:', !!token, 'expiry:', expiry, 'isExpired:', isExpired);
+  console.log('ProtectedRoute - isLoading:', isLoading, 'isAuthenticated:', isAuthenticated, 'user:', user?.username, 'token present:', !!token);
   
   if (isLoading) {
     return (
@@ -43,6 +40,8 @@ export default function App() {
           <Routes>
             <Route path="/" element={<LandingPage />} />
             <Route path="/login" element={<LoginPage />} />
+            <Route path="/sign-in" element={<LoginPage />} />
+            <Route path="/sign-up" element={<SignUpPage />} />
             <Route path="/public-registration" element={<PublicRegistration />} />
             <Route
               path="/dashboard/*"
@@ -65,6 +64,14 @@ export default function App() {
               element={
                 <ProtectedRoute>
                   <StudentRegistration />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/student-registration"
+              element={
+                <ProtectedRoute>
+                  <StudentRegistrationPage />
                 </ProtectedRoute>
               }
             />

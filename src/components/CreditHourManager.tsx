@@ -42,9 +42,7 @@ export default function CreditHourManager() {
 
   const fetchCourses = async () => {
     try {
-      const res = await axios.get('/api/courses', {
-        headers: { Authorization: `Bearer ${token}` }
-      });
+      const res = await axios.get('/api/courses');
       // Map 'title' from API to 'name' for frontend consistency
       const mappedCourses = res.data.map((c: any) => ({
         ...c,
@@ -73,7 +71,7 @@ export default function CreditHourManager() {
           credits: editingCourse.credits,
           program: editingCourse.program,
           price_per_credit: editingCourse.price_per_credit
-        }, { headers: { Authorization: `Bearer ${token}` } });
+        });
         showToast('Course added successfully!', 'success');
       } else {
         // Update existing course
@@ -84,8 +82,6 @@ export default function CreditHourManager() {
           credits: editingCourse.credits,
           program: editingCourse.program,
           price_per_credit: editingCourse.price_per_credit
-        }, { 
-          headers: { Authorization: `Bearer ${token}` }
         });
         showToast('Course updated successfully!', 'success');
       }
@@ -100,9 +96,7 @@ export default function CreditHourManager() {
 
   const handleSaveSettings = async () => {
     try {
-      await axios.post('/api/settings/credit-hours', settings, {
-        headers: { Authorization: `Bearer ${token}` }
-      });
+      await axios.post('/api/settings/credit-hours', settings);
       showToast('Settings saved successfully!', 'success');
       setShowSettingsModal(false);
     } catch (err) {

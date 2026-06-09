@@ -1,4 +1,4 @@
-import { db } from '../config/DatabaseConfig';
+import { db } from '../config/DatabaseConfig.js';
 import {
   Account,
   JournalEntry,
@@ -12,7 +12,7 @@ import {
   validateDoubleEntry,
   generateEntryNumber,
   DEFAULT_ACCOUNTS
-} from '../types/ledger';
+} from '../types/ledger.js';
 
 export class LedgerService {
   async initializeAccounts(): Promise<void> {

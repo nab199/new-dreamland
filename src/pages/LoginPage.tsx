@@ -24,39 +24,13 @@ export default function LoginPage() {
     setError('');
     try {
       const response = await axios.post('/api/auth/login', { username, password, rememberMe });
-      
-      // Always store token in localStorage for session persistence
-      localStorage.setItem('dreamland_token', response.data.token);
-      localStorage.setItem('dreamland_user', JSON.stringify(response.data.user));
-      const expiryTime = new Date(Date.now() + (8 * 60 * 60 * 1000)).toISOString();
-      localStorage.setItem('dreamland_token_expiry', expiryTime);
-      console.log('Setting expiry:', expiryTime);
-      if (response.data.refreshToken) {
-        localStorage.setItem('dreamland_refresh_token', response.data.refreshToken);
-      }
-      
-      // Set axios header immediately
-      axios.defaults.headers.common['Authorization'] = `Bearer ${response.data.token}`;
-      
-      // Update auth context
       login(response.data.token, response.data.user, rememberMe);
-      
       showToast(`Welcome back, ${response.data.user.full_name || username}!`);
-      
-      // Small delay to ensure state propagates
-      setTimeout(() => navigate('/dashboard'), 50);
+      navigate('/dashboard');
     } catch (err: any) {
-      const errorData = err.response?.data;
-      const errorMsg = errorData?.error || 'Login failed. Please try again.';
-      
-      // Handle blocked students
-      if (errorData?.error === 'BLOCKED') {
-        setError(errorData.message);
-        showToast(errorData.message, 'error');
-      } else {
-        setError(errorMsg);
-        showToast(errorMsg, 'error');
-      }
+      const errorMsg = err.response?.data?.error || 'Login failed. Please try again.';
+      setError(errorMsg);
+      showToast(errorMsg, 'error');
     } finally {
       setIsLoading(false);
     }
@@ -88,15 +62,15 @@ export default function LoginPage() {
               )}
 
               <div>
-                <label className="block text-sm font-semibold text-stone-700 mb-2">Phone Number</label>
+                <label className="block text-sm font-semibold text-stone-700 mb-2">{t('username')}</label>
                 <div className="relative">
                   <User className="absolute left-4 top-1/2 -translate-y-1/2 text-stone-400" size={18} />
                   <input
-                    type="tel"
+                    type="text"
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
                     className="w-full pl-12 pr-4 py-3 bg-stone-50 border border-stone-200 rounded-2xl focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 transition-all outline-none"
-                    placeholder="Enter your phone number"
+                    placeholder="Enter your username"
                     required
                   />
                 </div>

@@ -1,8 +1,9 @@
 import React, { useState, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
-import { useTranslation } from 'react-i18next';
 import ContentAdmin from '../components/ContentAdmin';
+import PublicAdmissionsManagement from '../components/PublicAdmissionsManagement';
 import {
   Users,
   Building2,
@@ -37,6 +38,7 @@ import {
   TrendingUp,
   AlertCircle,
   Calendar,
+  Mail,
   Menu,
   X
 } from 'lucide-react';
@@ -55,19 +57,20 @@ import CourseResources from '../components/CourseResources';
 import ScheduleManagement from '../components/ScheduleManagement';
 import RegistrationPeriodManager from '../components/RegistrationPeriodManager';
 import CreditHourManager from '../components/CreditHourManager';
-import StudentCourseRegistration from '../components/StudentCourseRegistration';
+import StudentRegistrationCenter from '../components/StudentRegistrationCenter';
 import UserManagement from '../components/UserManagement';
 import IntegrationSettings from '../components/IntegrationSettings';
-import SemesterRegistration from '../components/SemesterRegistration';
 import RegistrationManagement from '../components/RegistrationManagement';
+import MarketingSubscribers from '../components/MarketingSubscribers';
 import NotificationsPanel, {
   DashboardNotification,
 } from '../components/dashboard/NotificationsPanel';
+import MLInsightsPanel from '../components/dashboard/MLInsightsPanel';
 
 export default function Dashboard() {
   const { user, logout, token } = useAuth();
   const { showToast } = useToast();
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState('overview');
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
@@ -83,6 +86,7 @@ export default function Dashboard() {
   const [myCoursesWithInstructors, setMyCoursesWithInstructors] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [integrations, setIntegrations] = useState<any>(null);
+  const [marketingSummary, setMarketingSummary] = useState<{ total: number; withEmail: number; withPhone: number; both: number } | null>(null);
   const [regStatus, setRegStatus] = useState<{ isOpen: boolean, period: any } | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -96,21 +100,23 @@ export default function Dashboard() {
     console.log('Fetching data with role:', user?.role, 'token:', token ? 'present' : 'missing');
     
     try {
-      const headers = { Authorization: `Bearer ${token}` };
-
       // Fetch all data with named promises to avoid index mismatch
-      const studentsRes = ['superadmin', 'branch_admin', 'faculty'].includes(user?.role || '')
-        ? axios.get('/api/students', { headers })
+      const studentsRes = ['superadmin', 'admin', 'faculty'].includes(user?.role || '')
+        ? axios.get('/api/students')
         : Promise.resolve({ data: [] });
 
-      const branchesRes = ['superadmin', 'branch_admin'].includes(user?.role || '')
-        ? axios.get('/api/branches', { headers })
+      const branchesRes = ['superadmin', 'admin'].includes(user?.role || '')
+        ? axios.get('/api/branches')
         : Promise.resolve({ data: [] });
 
-      const calendarsRes = axios.get('/api/academic-calendars', { headers });
+      const calendarsRes = axios.get('/api/academic-calendars');
 
       const integrationsRes = user?.role === 'superadmin'
-        ? axios.get('/api/settings/integrations', { headers })
+        ? axios.get('/api/settings/integrations')
+        : Promise.resolve({ data: null });
+
+      const marketingSummaryRes = ['superadmin', 'admin'].includes(user?.role || '')
+        ? axios.get('/api/admin/marketing/summary')
         : Promise.resolve({ data: null });
 
       // Student-specific data
@@ -123,18 +129,18 @@ export default function Dashboard() {
       let myCoursesRes = Promise.resolve({ data: [] });
 
       if (user?.role === 'student') {
-        enrollmentsRes = axios.get('/api/enrollments', { headers });
-        availableCoursesRes = axios.get('/api/courses/available', { headers });
-        regStatusRes = axios.get('/api/registration-periods/current', { headers });
-        scheduleRes = axios.get('/api/my-schedule', { headers });
-        attendanceRes = axios.get('/api/my-attendance', { headers });
-        invoicesRes = axios.get('/api/my-invoices', { headers });
-        myCoursesRes = axios.get('/api/my-courses', { headers });
+        enrollmentsRes = axios.get('/api/enrollments');
+        availableCoursesRes = axios.get('/api/courses/available');
+        regStatusRes = axios.get('/api/registration-periods/current');
+        scheduleRes = axios.get('/api/my-schedule');
+        attendanceRes = axios.get('/api/my-attendance');
+        invoicesRes = axios.get('/api/my-invoices');
+        myCoursesRes = axios.get('/api/my-courses');
       }
 
       // Faculty-specific data
       const facultyCoursesRes = user?.role === 'faculty'
-        ? axios.get('/api/faculty/my-courses', { headers })
+        ? axios.get('/api/faculty/my-courses')
         : Promise.resolve({ data: [] });
 
       const [
@@ -142,6 +148,7 @@ export default function Dashboard() {
         branchesData,
         calendarsData,
         integrationsData,
+        marketingSummaryData,
         enrollmentsData,
         availableCoursesData,
         regStatusData,
@@ -155,6 +162,7 @@ export default function Dashboard() {
         branchesRes,
         calendarsRes,
         integrationsRes,
+        marketingSummaryRes,
         enrollmentsRes,
         availableCoursesRes,
         regStatusRes,
@@ -169,6 +177,7 @@ export default function Dashboard() {
       setBranches(branchesData.data);
       setCalendars(calendarsData.data);
       setIntegrations(integrationsData.data);
+      setMarketingSummary(marketingSummaryData.data);
       setEnrollments(enrollmentsData.data);
       setAvailableCourses(availableCoursesData.data);
       setRegStatus(regStatusData.data);
@@ -189,26 +198,28 @@ export default function Dashboard() {
   }, [token, user?.role]);
 
   const navigation = [
-    { id: 'overview', icon: LayoutDashboard, label: 'Overview', roles: ['superadmin', 'branch_admin', 'faculty', 'student'] },
-    { id: 'students', icon: Users, label: t('students'), roles: ['superadmin', 'branch_admin', 'faculty'] },
-    { id: 'content-admin', icon: Users, label: 'Student Management', roles: ['superadmin', 'branch_admin'] },
-    { id: 'branches', icon: Building2, label: t('branches'), roles: ['superadmin', 'branch_admin'] },
-    { id: 'academics', icon: BookOpen, label: t('academics'), roles: ['superadmin', 'branch_admin', 'faculty', 'student'] },
-    { id: 'registration-periods', icon: Calendar, label: 'Registration Periods', roles: ['superadmin', 'branch_admin'] },
-    { id: 'credit-hours', icon: CreditCard, label: 'Credit Hours', roles: ['superadmin', 'branch_admin'] },
+    { id: 'overview', icon: LayoutDashboard, label: 'Overview', roles: ['superadmin', 'admin', 'faculty', 'student'] },
+    { id: 'students', icon: Users, label: t('students'), roles: ['superadmin', 'admin', 'faculty'] },
+    { id: 'content-admin', icon: Users, label: 'Student Management', roles: ['superadmin', 'admin'] },
+    { id: 'admissions', icon: UserCheck, label: 'Admissions Queue', roles: ['superadmin', 'admin'] },
+    { id: 'branches', icon: Building2, label: t('branches'), roles: ['superadmin', 'admin'] },
+    { id: 'academics', icon: BookOpen, label: t('academics'), roles: ['superadmin', 'admin', 'faculty', 'student'] },
+    { id: 'registration-periods', icon: Calendar, label: 'Registration Periods', roles: ['superadmin', 'admin'] },
+    { id: 'credit-hours', icon: CreditCard, label: 'Credit Hours', roles: ['superadmin', 'admin'] },
     { id: 'registration', icon: Plus, label: 'Course Registration', roles: ['student'] },
     { id: 'my-courses', icon: BookOpen, label: 'My Courses & Instructors', roles: ['student'] },
     { id: 'my-classes', icon: Users, label: 'My Classes', roles: ['faculty'] },
     { id: 'grades', icon: FileSpreadsheet, label: 'Grade Entry', roles: ['faculty'] },
     { id: 'resources', icon: BookOpen, label: 'Resources', roles: ['student', 'faculty'] },
-    { id: 'schedule', icon: Bell, label: 'Schedule', roles: ['superadmin', 'branch_admin', 'student', 'faculty'] },
+    { id: 'schedule', icon: Bell, label: 'Schedule', roles: ['superadmin', 'admin', 'student', 'faculty'] },
     { id: 'attendance', icon: ShieldCheck, label: 'Attendance', roles: ['student', 'faculty'] },
-    { id: 'semester-registrations', icon: Calendar, label: 'Semester Regs', roles: ['superadmin', 'branch_admin'] },
-    { id: 'user-management', icon: Shield, label: 'User Management', roles: ['superadmin', 'branch_admin'] },
+    { id: 'semester-registrations', icon: Calendar, label: 'Semester Regs', roles: ['superadmin', 'admin'] },
+    { id: 'user-management', icon: Shield, label: 'User Management', roles: ['superadmin', 'admin'] },
+    { id: 'marketing-subscribers', icon: Mail, label: 'Marketing Subscribers', roles: ['superadmin', 'admin'] },
     { id: 'integrations', icon: Settings, label: 'Integrations', roles: ['superadmin'] },
     { id: 'system-status', icon: Activity, label: 'System Health', roles: ['superadmin'] },
-    { id: 'ai-features', icon: Brain, label: 'AI Tools', roles: ['superadmin', 'branch_admin', 'faculty'] },
-    { id: 'analytics', icon: BarChart3, label: 'Analytics', roles: ['superadmin', 'branch_admin'] },
+    { id: 'ai-features', icon: Brain, label: 'AI Tools', roles: ['superadmin', 'admin', 'faculty'] },
+    { id: 'analytics', icon: BarChart3, label: 'Analytics', roles: ['superadmin', 'admin'] },
     { id: 'backup', icon: Database, label: 'Backup & GDPR', roles: ['superadmin'] },
   ].filter(item => item.roles.includes(user?.role || ''));
 
@@ -234,9 +245,9 @@ export default function Dashboard() {
   useEffect(() => {
     const fetchUnreadCount = async () => {
       try {
-        const headers = { Authorization: `Bearer ${token}` };
-        const res = await axios.get('/api/notifications', { headers });
+        const res = await axios.get('/api/notifications');
         setUnreadCount(res.data.unreadCount || 0);
+        setNotifications(res.data.notifications || []);
       } catch (err) {
         console.error('Failed to fetch unread count', err);
       }
@@ -252,10 +263,9 @@ export default function Dashboard() {
 
   const fetchOfferingData = async (offeringId: number) => {
     try {
-      const headers = { Authorization: `Bearer ${token}` };
       const [mRes, aRes] = await Promise.all([
-        axios.get(`/api/courses/${offeringId}/materials`, { headers }),
-        axios.get(`/api/courses/${offeringId}/assignments`, { headers })
+        axios.get(`/api/courses/${offeringId}/materials`),
+        axios.get(`/api/courses/${offeringId}/assignments`)
       ]);
       setMaterials(mRes.data);
       setStudentAssignments(aRes.data);
@@ -266,8 +276,7 @@ export default function Dashboard() {
 
   const fetchFacultyStudents = async (offeringId: number) => {
     try {
-      const headers = { Authorization: `Bearer ${token}` };
-      const res = await axios.get(`/api/faculty/course/${offeringId}/students`, { headers });
+      const res = await axios.get(`/api/faculty/course/${offeringId}/students`);
       setFacultyStudents(res.data);
     } catch (err) {
       console.error(err);
@@ -286,8 +295,7 @@ export default function Dashboard() {
 
   const handleTakeAttendance = async (course: any) => {
     try {
-      const headers = { Authorization: `Bearer ${token}` };
-      await axios.post(`/api/attendance/take`, { course_offering_id: course.id }, { headers });
+      await axios.post(`/api/attendance/take`, { course_offering_id: course.id });
       showToast('Attendance recorded successfully!', 'success');
     } catch (err) {
       console.error('Failed to record attendance', err);
@@ -309,7 +317,7 @@ export default function Dashboard() {
     axios.post(`/api/courses/${course.id}/assignments`, {
       title: assignmentTitle,
       due_date: dueDate
-    }, { headers: { Authorization: `Bearer ${token}` } })
+    })
       .then(() => showToast('Assignment added successfully!', 'success'))
       .catch(() => showToast('Failed to add assignment', 'error'));
   };
@@ -352,8 +360,7 @@ export default function Dashboard() {
 
   const handleOpenNotifications = async () => {
     try {
-      const headers = { Authorization: `Bearer ${token}` };
-      const res = await axios.get('/api/notifications', { headers });
+      const res = await axios.get('/api/notifications');
       setNotifications(res.data.notifications || []);
       setUnreadCount(res.data.unreadCount || 0);
       setShowNotifications(true);
@@ -370,8 +377,7 @@ export default function Dashboard() {
 
   const handleMarkNotificationRead = async (id: number) => {
     try {
-      const headers = { Authorization: `Bearer ${token}` };
-      await axios.post('/api/notifications/read', { notification_id: id }, { headers });
+      await axios.post('/api/notifications/read', { notification_id: id });
       setNotifications(notifications.map(n => n.id === id ? { ...n, is_read: 1 } : n));
       setUnreadCount(prev => Math.max(0, prev - 1));
     } catch (err) {
@@ -429,6 +435,94 @@ export default function Dashboard() {
     </button>
   );
 
+  const today = new Date();
+  const todayName = today.toLocaleDateString('en-US', { weekday: 'long' });
+  const todayDate = today.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
+  const firstName = user?.full_name?.split(' ')[0] || 'User';
+  const currentCalendar = calendars.find((calendar: any) => calendar.is_active) || calendars[0];
+  const pendingInvoices = invoices.filter((invoice: any) => ['pending', 'unpaid', 'overdue'].includes(String(invoice.status).toLowerCase()));
+  const attendancePresentCount = attendance.filter((record: any) => ['present', 'late'].includes(String(record.status).toLowerCase())).length;
+  const attendanceRate = attendance.length > 0 ? Math.round((attendancePresentCount / attendance.length) * 100) : null;
+  const todaySchedule = schedule.filter((item: any) => {
+    if (item.day_of_week) return String(item.day_of_week).toLowerCase() === todayName.toLowerCase();
+    if (item.start_time) {
+      const parsed = new Date(item.start_time);
+      return !Number.isNaN(parsed.getTime()) && parsed.toDateString() === today.toDateString();
+    }
+    return false;
+  });
+  const upcomingClasses = (todaySchedule.length > 0 ? todaySchedule : schedule).slice(0, 4);
+  const latestNotifications = notifications.slice(0, 4);
+
+  const roleLabelMap: Record<string, string> = {
+    student: 'Student Dashboard',
+    faculty: 'Faculty Dashboard',
+    admin: 'Management Dashboard',
+    superadmin: 'Executive Dashboard',
+  };
+
+  const currentTermLabel = currentCalendar
+    ? `${currentCalendar.semester_name || 'Current Semester'}${currentCalendar.academic_year ? ` • ${currentCalendar.academic_year}` : ''}`
+    : 'Term information not available';
+
+  const formatTime = (value: string) => {
+    const parsed = new Date(value);
+    if (!Number.isNaN(parsed.getTime())) {
+      return parsed.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    }
+    return value || 'TBD';
+  };
+
+  const quickActions = user?.role === 'student'
+    ? [
+        { id: 'registration', route: '/student-registration', label: regStatus?.isOpen ? 'Register Courses' : 'Registration Status', desc: regStatus?.isOpen ? 'Complete this semester registration' : 'Check your current registration window', icon: Plus },
+        { id: 'my-courses', label: 'My Courses', desc: 'See enrolled courses and instructors', icon: BookOpen },
+        { id: 'schedule', label: 'Class Schedule', desc: 'View your upcoming classes', icon: Calendar },
+        { id: 'attendance', label: 'Attendance', desc: 'Track your attendance record', icon: ShieldCheck },
+      ]
+    : user?.role === 'faculty'
+      ? [
+          { id: 'my-classes', label: 'My Classes', desc: 'Open the courses you teach', icon: Users },
+          { id: 'grades', label: 'Grade Entry', desc: 'Update results and grading work', icon: FileSpreadsheet },
+          { id: 'schedule', label: 'Teaching Schedule', desc: 'See today’s teaching plan', icon: Calendar },
+          { id: 'resources', label: 'Resources', desc: 'Manage materials and assignments', icon: FileText },
+        ]
+      : [
+          { id: 'students', label: 'Student Directory', desc: 'Review registrations and student records', icon: Users },
+          { id: 'registration-periods', label: 'Registration Periods', desc: 'Control semester registration windows', icon: Calendar },
+          { id: 'analytics', label: 'Analytics', desc: 'Monitor performance and trends', icon: BarChart3 },
+          { id: 'system-status', label: 'System Health', desc: 'Check platform status and service health', icon: Activity },
+        ];
+
+  const attentionItems = user?.role === 'student'
+    ? [
+        { label: 'Registration window', value: regStatus?.isOpen ? 'Open now' : 'Closed', tone: regStatus?.isOpen ? 'emerald' : 'amber' },
+        { label: 'Pending payments', value: `${pendingInvoices.length} item${pendingInvoices.length === 1 ? '' : 's'}`, tone: pendingInvoices.length > 0 ? 'amber' : 'emerald' },
+        { label: 'Unread notices', value: `${unreadCount}`, tone: unreadCount > 0 ? 'blue' : 'stone' },
+        { label: 'Attendance', value: attendanceRate !== null ? `${attendanceRate}%` : 'No data yet', tone: attendanceRate !== null && attendanceRate < 75 ? 'red' : 'emerald' },
+      ]
+    : user?.role === 'faculty'
+      ? [
+          { label: 'Courses assigned', value: `${facultyCourses.length}`, tone: 'emerald' },
+          { label: 'Students impacted', value: `${facultyCourses.reduce((acc: number, course: any) => acc + (course.enrolled_count || 0), 0)}`, tone: 'blue' },
+          { label: 'Unread notices', value: `${unreadCount}`, tone: unreadCount > 0 ? 'amber' : 'stone' },
+          { label: 'Classes today', value: `${upcomingClasses.length}`, tone: upcomingClasses.length > 0 ? 'emerald' : 'stone' },
+        ]
+      : [
+          { label: 'Total students', value: `${students.length}`, tone: 'emerald' },
+          { label: 'Active branches', value: `${branches.length}`, tone: 'blue' },
+          { label: 'Unread notices', value: `${unreadCount}`, tone: unreadCount > 0 ? 'amber' : 'stone' },
+          { label: 'Current term', value: currentCalendar?.semester_name || 'Not set', tone: currentCalendar ? 'emerald' : 'red' },
+        ];
+
+  const toneClasses: Record<string, string> = {
+    emerald: 'bg-emerald-50 text-emerald-700',
+    amber: 'bg-amber-50 text-amber-700',
+    blue: 'bg-blue-50 text-blue-700',
+    red: 'bg-red-50 text-red-700',
+    stone: 'bg-stone-100 text-stone-600',
+  };
+
   if (isLoading) {
     return (
       <div className="min-h-screen bg-stone-50 flex items-center justify-center">
@@ -458,7 +552,11 @@ export default function Dashboard() {
         activeId={activeTab}
         language={i18n.language as any}
         onNavigate={(id) => {
-          setActiveTab(id);
+          if (id === 'registration' && user?.role === 'student') {
+            navigate('/student-registration');
+          } else {
+            setActiveTab(id);
+          }
           setIsSidebarOpen(false);
         }}
         onLogout={() => logout('user_initiated')}
@@ -536,304 +634,308 @@ export default function Dashboard() {
 
         {activeTab === 'overview' && (
           <div className="space-y-10">
-            {/* KPI Section - Dynamic Glass Cards */}
-            {(user?.role === 'superadmin' || user?.role === 'branch_admin') && (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-8">
-                {[
-                  { label: 'Total Students', value: students.length, icon: Users, color: 'emerald', trend: '+12%' },
-                  { label: 'Active Branches', value: branches.length, icon: Building2, color: 'blue', trend: 'Stable' },
-                  { label: 'Academic Programs', value: '12', icon: BookOpen, color: 'purple', trend: '+2 New' },
-                  { label: 'Annual Revenue', value: '1.2M', icon: CreditCard, color: 'stone', trend: '+8.4%' }
-                ].map((stat, i) => (
-                  <motion.div 
-                    key={i}
-                    initial={{ opacity: 0, y: 30 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ delay: i * 0.1, type: "spring", stiffness: 100 }}
-                    whileHover={{ y: -8, transition: { duration: 0.2 } }}
-                    className="glass rounded-[2rem] p-8 relative overflow-hidden group cursor-pointer"
+            <div className="rounded-[2.5rem] bg-gradient-to-br from-stone-950 via-stone-900 to-emerald-900 text-white p-8 md:p-10 shadow-2xl shadow-stone-200/80">
+              <div className="grid xl:grid-cols-[1.6fr_1fr] gap-8">
+                <div>
+                  <div className="flex flex-wrap items-center gap-3 mb-5">
+                    <span className="px-3 py-1 rounded-full bg-white/10 border border-white/10 text-[11px] font-black uppercase tracking-[0.25em]">
+                      {roleLabelMap[user?.role || 'student'] || 'Dashboard'}
+                    </span>
+                    <span className="px-3 py-1 rounded-full bg-emerald-400/15 text-emerald-200 text-xs font-bold">
+                      {todayDate}
+                    </span>
+                  </div>
+                  <h2 className="text-3xl md:text-5xl font-black tracking-tight leading-tight">
+                    {user?.role === 'student' && `Welcome back, ${firstName}.`}
+                    {user?.role === 'faculty' && `Your teaching day starts here, ${firstName}.`}
+                    {(user?.role === 'admin' || user?.role === 'superadmin') && `Good to see you, ${firstName}.`}
+                  </h2>
+                  <p className="text-stone-300 text-base md:text-lg mt-4 max-w-3xl leading-relaxed">
+                    {user?.role === 'student' && 'See your registration status, unpaid items, schedule, and notices in one place so you know what needs attention first.'}
+                    {user?.role === 'faculty' && 'Open your classes, grading work, schedule, and notifications without digging through the system.'}
+                    {(user?.role === 'admin' || user?.role === 'superadmin') && 'Track current term activity, student operations, and platform health from a single operational overview.'}
+                  </p>
+                </div>
+
+                <div className="grid sm:grid-cols-2 gap-4">
+                  <div className="rounded-[2rem] bg-white/10 border border-white/10 p-5">
+                    <p className="text-xs uppercase tracking-[0.2em] text-stone-300 font-black mb-2">Current Term</p>
+                    <p className="text-lg font-black">{currentTermLabel}</p>
+                  </div>
+                  <div className="rounded-[2rem] bg-white/10 border border-white/10 p-5">
+                    <p className="text-xs uppercase tracking-[0.2em] text-stone-300 font-black mb-2">Unread Notices</p>
+                    <p className="text-3xl font-black">{unreadCount}</p>
+                  </div>
+                  <div className="rounded-[2rem] bg-white/10 border border-white/10 p-5">
+                    <p className="text-xs uppercase tracking-[0.2em] text-stone-300 font-black mb-2">Today</p>
+                    <p className="text-lg font-black">{todayName}</p>
+                  </div>
+                  <div className="rounded-[2rem] bg-white/10 border border-white/10 p-5">
+                    <p className="text-xs uppercase tracking-[0.2em] text-stone-300 font-black mb-2">Priority Status</p>
+                    <p className="text-lg font-black">
+                      {user?.role === 'student' ? (regStatus?.isOpen ? 'Registration Open' : 'Check Notices') : upcomingClasses.length > 0 ? 'Action Needed Today' : 'No urgent blockers'}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <MLInsightsPanel
+              students={students}
+              attendance={attendance}
+              enrollments={enrollments}
+            />
+
+            <div>
+              <div className="flex items-center justify-between mb-5">
+                <div>
+                  <h3 className="text-2xl font-black text-stone-900">Quick Actions</h3>
+                  <p className="text-stone-500">Open the work most users need first after signing in.</p>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-5">
+                {quickActions.map((action) => (
+                  <button
+                    key={action.id}
+                    onClick={() => action.route ? navigate(action.route) : setActiveTab(action.id)}
+                    className="text-left bg-white rounded-[2rem] border border-stone-200 p-6 shadow-sm hover:border-emerald-300 hover:-translate-y-1 transition-all group"
                   >
-                    <div className="relative z-10">
-                      <div className={`w-14 h-14 bg-stone-900 rounded-2xl flex items-center justify-center text-white mb-6 shadow-xl transition-transform group-hover:rotate-6`}>
-                        <stat.icon size={26} />
-                      </div>
-                      <div className="flex justify-between items-end">
-                        <div>
-                          <p className="text-xs font-black text-stone-400 uppercase tracking-widest">{stat.label}</p>
-                          <h3 className="text-3xl font-black text-stone-900 mt-2 tracking-tight">{stat.value}</h3>
-                        </div>
-                        <div className={`text-[10px] font-black px-2 py-1 rounded-lg ${stat.trend.includes('+') ? 'bg-emerald-50 text-emerald-600' : 'bg-stone-50 text-stone-400'}`}>
-                          {stat.trend}
-                        </div>
-                      </div>
+                    <div className="w-12 h-12 rounded-2xl bg-stone-900 text-white flex items-center justify-center mb-4 group-hover:bg-emerald-600 transition-colors">
+                      <action.icon size={22} />
                     </div>
-                    {/* Abstract Background Shapes */}
-                    <div className="absolute -right-4 -bottom-4 w-24 h-24 bg-stone-50 rounded-full opacity-50 transition-transform group-hover:scale-150 duration-700" />
-                  </motion.div>
+                    <h4 className="text-lg font-black text-stone-900 mb-2">{action.label}</h4>
+                    <p className="text-sm text-stone-500 leading-relaxed">{action.desc}</p>
+                  </button>
                 ))}
+              </div>
+            </div>
+
+            {(user?.role === 'admin' || user?.role === 'superadmin') && (
+              <div className="bg-white rounded-[2rem] border border-stone-200 shadow-sm p-6">
+                <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 mb-6">
+                  <div className="flex items-start gap-3">
+                    <div className="w-12 h-12 rounded-2xl bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
+                      <Mail size={22} />
+                    </div>
+                    <div>
+                      <h3 className="text-2xl font-black text-stone-900">Marketing</h3>
+                      <p className="text-stone-500">Live subscriber counts from landing page signups.</p>
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => setActiveTab('marketing-subscribers')}
+                    className="inline-flex items-center gap-2 px-4 py-3 rounded-2xl bg-emerald-600 text-white font-black hover:bg-emerald-700 transition-colors"
+                  >
+                    Open subscribers
+                    <ChevronRight size={18} />
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+                  {[
+                    { label: 'Total leads', value: marketingSummary?.total ?? 0, tone: 'emerald' },
+                    { label: 'Email leads', value: marketingSummary?.withEmail ?? 0, tone: 'blue' },
+                    { label: 'Phone leads', value: marketingSummary?.withPhone ?? 0, tone: 'amber' },
+                    { label: 'Both contacts', value: marketingSummary?.both ?? 0, tone: 'stone' },
+                  ].map((item) => (
+                    <div key={item.label} className="rounded-[1.5rem] bg-stone-50 border border-stone-100 p-5">
+                      <p className="text-xs uppercase tracking-[0.2em] text-stone-400 font-black">{item.label}</p>
+                      <p className={`text-3xl font-black mt-3 ${item.tone === 'emerald' ? 'text-emerald-700' : item.tone === 'blue' ? 'text-blue-700' : item.tone === 'amber' ? 'text-amber-700' : 'text-stone-700'}`}>
+                        {item.value}
+                      </p>
+                    </div>
+                  ))}
+                </div>
               </div>
             )}
 
-            <div className="glass rounded-[2.5rem] overflow-hidden">
-                  <div className="p-8 border-b border-stone-50 flex justify-between items-center">
-                    <div>
-                      <h3 className="text-xl font-black text-stone-900">Recent Registrations</h3>
-                      <p className="text-xs text-stone-400 font-bold uppercase tracking-widest mt-1">Latest student activity across all branches</p>
-                    </div>
-                    <button 
-                      onClick={handleViewAllStudents} 
-                      className="px-6 py-3 bg-stone-900 text-white text-xs font-black uppercase tracking-widest rounded-xl hover:bg-emerald-600 transition-colors shadow-lg shadow-stone-100"
-                    >
-                      View Directory
-                    </button>
+            <div className="grid xl:grid-cols-[1.2fr_0.8fr] gap-6">
+              <div className="bg-white rounded-[2rem] border border-stone-200 shadow-sm p-6">
+                <div className="flex items-center justify-between mb-6">
+                  <div>
+                    <h3 className="text-2xl font-black text-stone-900">What Needs Attention</h3>
+                    <p className="text-stone-500">High-signal items that should be visible immediately.</p>
                   </div>
+                  <AlertCircle className="text-amber-500" size={22} />
+                </div>
+                <div className="grid sm:grid-cols-2 gap-4">
+                  {attentionItems.map((item) => (
+                    <div key={item.label} className="rounded-[1.5rem] bg-stone-50 border border-stone-100 p-5">
+                      <div className={`inline-flex px-3 py-1 rounded-full text-xs font-black uppercase tracking-[0.2em] ${toneClasses[item.tone]}`}>
+                        {item.label}
+                      </div>
+                      <p className="text-2xl font-black text-stone-900 mt-4">{item.value}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="bg-white rounded-[2rem] border border-stone-200 shadow-sm p-6">
+                <div className="flex items-center justify-between mb-6">
+                  <div>
+                    <h3 className="text-2xl font-black text-stone-900">Announcements</h3>
+                    <p className="text-stone-500">Recent notices relevant to this account.</p>
+                  </div>
+                  <button
+                    onClick={handleOpenNotifications}
+                    className="text-sm font-black text-emerald-700 hover:text-emerald-900 transition-colors"
+                  >
+                    Open panel
+                  </button>
+                </div>
+                <div className="space-y-3">
+                  {latestNotifications.length > 0 ? latestNotifications.map((notification) => (
+                    <div key={notification.id} className="rounded-[1.5rem] border border-stone-100 p-4 bg-stone-50">
+                      <div className="flex items-start justify-between gap-3">
+                        <div>
+                          <p className="font-black text-stone-900">{notification.title}</p>
+                          <p className="text-sm text-stone-500 mt-1 leading-relaxed">{notification.message}</p>
+                        </div>
+                        {notification.is_read === 0 && <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 mt-2 shrink-0" />}
+                      </div>
+                    </div>
+                  )) : (
+                    <div className="rounded-[1.5rem] border border-dashed border-stone-200 p-6 text-center text-stone-500">
+                      No recent notices yet.
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="grid xl:grid-cols-[1.15fr_0.85fr] gap-6">
+              <div className="bg-white rounded-[2rem] border border-stone-200 shadow-sm p-6">
+                <div className="flex items-center justify-between mb-6">
+                  <div>
+                    <h3 className="text-2xl font-black text-stone-900">
+                      {user?.role === 'student' ? 'Today’s Schedule' : user?.role === 'faculty' ? 'Today’s Teaching Plan' : 'Recent Registrations'}
+                    </h3>
+                    <p className="text-stone-500">
+                      {user?.role === 'student' && 'Your upcoming classes and rooms.'}
+                      {user?.role === 'faculty' && 'Classes that need your attention today.'}
+                      {(user?.role === 'admin' || user?.role === 'superadmin') && 'Latest student activity across the institution.'}
+                    </p>
+                  </div>
+                  {(user?.role === 'student' || user?.role === 'faculty') && (
+                    <button onClick={() => setActiveTab('schedule')} className="text-sm font-black text-emerald-700 hover:text-emerald-900 transition-colors">
+                      Full schedule
+                    </button>
+                  )}
+                </div>
+
+                {(user?.role === 'student' || user?.role === 'faculty') ? (
+                  <div className="space-y-3">
+                    {upcomingClasses.length > 0 ? upcomingClasses.map((item: any, index: number) => (
+                      <div key={index} className="flex items-center gap-4 rounded-[1.5rem] bg-stone-50 border border-stone-100 p-4">
+                        <div className="w-14 h-14 rounded-2xl bg-emerald-100 text-emerald-700 flex flex-col items-center justify-center shrink-0">
+                          <span className="text-[10px] font-black uppercase">{String(item.day_of_week || todayName).slice(0, 3)}</span>
+                          <span className="text-xs font-bold">{formatTime(item.start_time)}</span>
+                        </div>
+                        <div className="min-w-0">
+                          <p className="font-black text-stone-900">{item.course_name || item.title || 'Class session'}</p>
+                          <p className="text-sm text-stone-500 mt-1">
+                            {[item.room_name, item.branch_name, item.semester].filter(Boolean).join(' • ') || 'Room and branch details not available'}
+                          </p>
+                        </div>
+                      </div>
+                    )) : (
+                      <div className="rounded-[1.5rem] border border-dashed border-stone-200 p-8 text-center text-stone-500">
+                        No classes scheduled right now.
+                      </div>
+                    )}
+                  </div>
+                ) : (
                   <div className="overflow-x-auto">
                     <table className="w-full text-left">
                       <thead>
-                        <tr className="bg-stone-50/30 text-stone-400 text-[10px] font-black uppercase tracking-[0.2em]">
-                          <th className="px-8 py-5">Profile</th>
-                          <th className="px-8 py-5">Credential</th>
-                          <th className="px-8 py-5">Location</th>
-                          <th className="px-8 py-5">Curriculum</th>
-                          <th className="px-8 py-5 text-center">Security Status</th>
-                          <th className="px-8 py-5"></th>
+                        <tr className="bg-stone-50 text-stone-400 text-[10px] font-black uppercase tracking-[0.2em]">
+                          <th className="px-4 py-4">Student</th>
+                          <th className="px-4 py-4">ID</th>
+                          <th className="px-4 py-4">Branch</th>
+                          <th className="px-4 py-4">Program</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-stone-50">
-                        {students.slice(0, 5).map((student, i) => (
-                          <tr key={i} className="hover:bg-stone-50/50 transition-colors group">
-                            <td className="px-8 py-5">
-                              <div className="flex items-center gap-4">
-                                <div className="w-12 h-12 bg-stone-100 rounded-2xl flex items-center justify-center text-stone-900 text-sm font-black transition-transform group-hover:scale-110 group-hover:bg-emerald-50 group-hover:text-emerald-600">
-                                  {student.full_name?.[0]}
-                                </div>
-                                <div>
-                                  <span className="text-sm font-black text-stone-900 block">{student.full_name}</span>
-                                  <span className="text-[10px] text-stone-400 font-bold uppercase tracking-tighter">Registered today</span>
-                                </div>
-                              </div>
-                            </td>
-                            <td className="px-8 py-5">
-                              <span className="text-xs font-bold text-stone-600 font-mono bg-stone-100 px-2 py-1 rounded-md">{student.student_id_code || 'AUTH_PENDING'}</span>
-                            </td>
-                            <td className="px-8 py-5">
-                              <div className="flex items-center gap-2">
-                                <Building2 size={14} className="text-stone-300" />
-                                <span className="text-sm font-bold text-stone-600">{student.branch_name}</span>
-                              </div>
-                            </td>
-                            <td className="px-8 py-5">
-                              <span className="text-sm font-bold text-stone-900">{student.program_name}</span>
-                              {student.program_degree && (
-                                <span className="ml-2 text-[9px] px-2 py-0.5 bg-emerald-50 text-emerald-600 font-black rounded uppercase">
-                                  {student.program_degree}
-                                </span>
-                              )}
-                            </td>
-                            <td className="px-8 py-5 text-center">
-                              <span className={`inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-[10px] font-black uppercase tracking-widest ${
-                                student.academic_status === 'good_standing' 
-                                  ? 'bg-emerald-50 text-emerald-600' 
-                                  : 'bg-red-50 text-red-600'
-                              }`}>
-                                <div className={`w-1.5 h-1.5 rounded-full ${student.academic_status === 'good_standing' ? 'bg-emerald-500 animate-pulse' : 'bg-red-500'}`} />
-                                {student.academic_status?.replace('_', ' ')}
-                              </span>
-                            </td>
-                            <td className="px-8 py-5 text-right">
-                              <button onClick={() => handleViewStudentDetails(student)} className="p-2 text-stone-300 hover:text-stone-900 transition-colors">
-                                <ChevronRight size={20} />
-                              </button>
-                            </td>
+                      <tbody className="divide-y divide-stone-100">
+                        {students.slice(0, 5).map((student, index) => (
+                          <tr key={index} className="hover:bg-stone-50 transition-colors cursor-pointer" onClick={() => handleViewStudentDetails(student)}>
+                            <td className="px-4 py-4 font-bold text-stone-900">{student.full_name}</td>
+                            <td className="px-4 py-4 text-stone-500">{student.student_id_code || 'Pending'}</td>
+                            <td className="px-4 py-4 text-stone-500">{student.branch_name || 'N/A'}</td>
+                            <td className="px-4 py-4 text-stone-500">{student.program_name || 'N/A'}</td>
                           </tr>
                         ))}
                       </tbody>
                     </table>
                   </div>
+                )}
+              </div>
+
+              <div className="bg-white rounded-[2rem] border border-stone-200 shadow-sm p-6">
+                <div className="flex items-center justify-between mb-6">
+                  <div>
+                    <h3 className="text-2xl font-black text-stone-900">
+                      {user?.role === 'student' ? 'My Snapshot' : user?.role === 'faculty' ? 'Teaching Snapshot' : 'Operations Snapshot'}
+                    </h3>
+                    <p className="text-stone-500">A concise view of the account’s current state.</p>
+                  </div>
+                  <TrendingUp className="text-stone-400" size={22} />
+                </div>
+
+                <div className="space-y-4">
+                  {user?.role === 'student' && (
+                    <>
+                      <div className="rounded-[1.5rem] bg-stone-50 border border-stone-100 p-5">
+                        <p className="text-xs uppercase tracking-[0.2em] text-stone-400 font-black mb-2">Courses</p>
+                        <p className="text-3xl font-black text-stone-900">{enrollments.length}</p>
+                      </div>
+                      <div className="rounded-[1.5rem] bg-stone-50 border border-stone-100 p-5">
+                        <p className="text-xs uppercase tracking-[0.2em] text-stone-400 font-black mb-2">Pending Payments</p>
+                        <p className="text-3xl font-black text-stone-900">{pendingInvoices.length}</p>
+                      </div>
+                      <div className="rounded-[1.5rem] bg-stone-50 border border-stone-100 p-5">
+                        <p className="text-xs uppercase tracking-[0.2em] text-stone-400 font-black mb-2">Attendance Rate</p>
+                        <p className="text-3xl font-black text-stone-900">{attendanceRate !== null ? `${attendanceRate}%` : 'No data'}</p>
+                      </div>
+                    </>
+                  )}
+
+                  {user?.role === 'faculty' && (
+                    <>
+                      <div className="rounded-[1.5rem] bg-stone-50 border border-stone-100 p-5">
+                        <p className="text-xs uppercase tracking-[0.2em] text-stone-400 font-black mb-2">Assigned Courses</p>
+                        <p className="text-3xl font-black text-stone-900">{facultyCourses.length}</p>
+                      </div>
+                      <div className="rounded-[1.5rem] bg-stone-50 border border-stone-100 p-5">
+                        <p className="text-xs uppercase tracking-[0.2em] text-stone-400 font-black mb-2">Total Students</p>
+                        <p className="text-3xl font-black text-stone-900">{facultyCourses.reduce((acc: number, course: any) => acc + (course.enrolled_count || 0), 0)}</p>
+                      </div>
+                      <div className="rounded-[1.5rem] bg-stone-50 border border-stone-100 p-5">
+                        <p className="text-xs uppercase tracking-[0.2em] text-stone-400 font-black mb-2">Next Action</p>
+                        <p className="text-lg font-black text-stone-900">Review classes and submit grades</p>
+                      </div>
+                    </>
+                  )}
+
+                  {(user?.role === 'admin' || user?.role === 'superadmin') && (
+                    <>
+                      <div className="rounded-[1.5rem] bg-stone-50 border border-stone-100 p-5">
+                        <p className="text-xs uppercase tracking-[0.2em] text-stone-400 font-black mb-2">Students</p>
+                        <p className="text-3xl font-black text-stone-900">{students.length}</p>
+                      </div>
+                      <div className="rounded-[1.5rem] bg-stone-50 border border-stone-100 p-5">
+                        <p className="text-xs uppercase tracking-[0.2em] text-stone-400 font-black mb-2">Branches</p>
+                        <p className="text-3xl font-black text-stone-900">{branches.length}</p>
+                      </div>
+                      <div className="rounded-[1.5rem] bg-stone-50 border border-stone-100 p-5">
+                        <p className="text-xs uppercase tracking-[0.2em] text-stone-400 font-black mb-2">Current Term</p>
+                        <p className="text-lg font-black text-stone-900">{currentCalendar?.semester_name || 'Not configured'}</p>
+                      </div>
+                    </>
+                  )}
+                </div>
+              </div>
             </div>
 
-            {/* Student Overview */}
-            {user?.role === 'student' && (
-              <>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                  <div className="bg-white p-6 rounded-3xl border border-stone-200 shadow-sm">
-                    <div className="w-12 h-12 bg-blue-500 rounded-2xl flex items-center justify-center text-white mb-4">
-                      <BookOpen size={24} />
-                    </div>
-                    <p className="text-sm font-medium text-stone-500">Enrolled Courses</p>
-                    <h3 className="text-2xl font-bold text-stone-900 mt-1">{enrollments.length}</h3>
-                  </div>
-                  <div className="bg-white p-6 rounded-3xl border border-stone-200 shadow-sm">
-                    <div className="w-12 h-12 bg-emerald-500 rounded-2xl flex items-center justify-center text-white mb-4">
-                      <CreditCard size={24} />
-                    </div>
-                    <p className="text-sm font-medium text-stone-500">Pending Payments</p>
-                    <h3 className="text-2xl font-bold text-stone-900 mt-1">{invoices.filter(i => i.status === 'pending').length}</h3>
-                  </div>
-                  <div className="bg-white p-6 rounded-3xl border border-stone-200 shadow-sm">
-                    <div className="w-12 h-12 bg-purple-500 rounded-2xl flex items-center justify-center text-white mb-4">
-                      <ShieldCheck size={24} />
-                    </div>
-                    <p className="text-sm font-medium text-stone-500">Attendance Rate</p>
-                    <h3 className="text-2xl font-bold text-stone-900 mt-1">95%</h3>
-                  </div>
-                </div>
-
-                <div className="bg-white rounded-3xl border border-stone-200 shadow-sm p-6">
-                  <h3 className="font-bold text-stone-900 mb-4">My Enrolled Courses</h3>
-                  {enrollments.length > 0 ? (
-                    <div className="space-y-3">
-                      {enrollments.map((enrollment: any, i: number) => (
-                        <div key={i} className="flex items-center justify-between p-4 bg-stone-50 rounded-2xl">
-                          <div>
-                            <p className="font-semibold text-stone-900">{enrollment.course_name}</p>
-                            <p className="text-sm text-stone-500">{enrollment.program_name}</p>
-                          </div>
-                          <span className={`px-3 py-1 rounded-full text-xs font-bold ${
-                            enrollment.status === 'active' ? 'bg-emerald-50 text-emerald-600' : 'bg-stone-100 text-stone-500'
-                          }`}>
-                            {enrollment.status}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <p className="text-stone-500 text-center py-4">No enrolled courses yet.</p>
-                  )}
-                </div>
-
-                <div className="bg-white rounded-3xl border border-stone-200 shadow-sm p-6">
-                  <h3 className="font-bold text-stone-900 mb-4">My Upcoming Schedule</h3>
-                  {schedule.length > 0 ? (
-                    <div className="space-y-3">
-                      {schedule.slice(0, 5).map((s: any, i: number) => (
-                        <div key={i} className="flex items-center gap-4 p-4 bg-stone-50 rounded-2xl">
-                          <div className="w-12 h-12 bg-emerald-100 rounded-xl flex items-center justify-center text-emerald-600 font-bold">
-                            {new Date(s.start_time).toLocaleDateString('en-US', { weekday: 'short' })}
-                          </div>
-                          <div className="flex-1">
-                            <p className="font-semibold text-stone-900">{s.course_name}</p>
-                            <p className="text-sm text-stone-500">{s.room_name} • {new Date(s.start_time).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}</p>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <p className="text-stone-500 text-center py-4">No upcoming classes.</p>
-                  )}
-                </div>
-              </>
-            )}
-
-            {/* Faculty Overview */}
-            {user?.role === 'faculty' && (
-              <>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                  <div className="bg-white p-6 rounded-3xl border border-stone-200 shadow-sm">
-                    <div className="w-12 h-12 bg-blue-500 rounded-2xl flex items-center justify-center text-white mb-4">
-                      <BookOpen size={24} />
-                    </div>
-                    <p className="text-sm font-medium text-stone-500">My Courses</p>
-                    <h3 className="text-2xl font-bold text-stone-900 mt-1">{facultyCourses.length}</h3>
-                  </div>
-                  <div className="bg-white p-6 rounded-3xl border border-stone-200 shadow-sm">
-                    <div className="w-12 h-12 bg-emerald-500 rounded-2xl flex items-center justify-center text-white mb-4">
-                      <Users size={24} />
-                    </div>
-                    <p className="text-sm font-medium text-stone-500">Total Students</p>
-                    <h3 className="text-2xl font-bold text-stone-900 mt-1">{facultyCourses.reduce((acc: number, c: any) => acc + (c.enrolled_count || 0), 0)}</h3>
-                  </div>
-                  <div className="bg-white p-6 rounded-3xl border border-stone-200 shadow-sm">
-                    <div className="w-12 h-12 bg-purple-500 rounded-2xl flex items-center justify-center text-white mb-4">
-                      <Bell size={24} />
-                    </div>
-                    <p className="text-sm font-medium text-stone-500">Pending Assignments</p>
-                    <h3 className="text-2xl font-bold text-stone-900 mt-1">3</h3>
-                  </div>
-                </div>
-
-                <div className="bg-white rounded-3xl border border-stone-200 shadow-sm p-6">
-                  <h3 className="font-bold text-stone-900 mb-4">My Courses</h3>
-                  {facultyCourses.length > 0 ? (
-                    <div className="space-y-3">
-                      {facultyCourses.map((course: any, i: number) => (
-                        <div key={i} className="flex items-center justify-between p-4 bg-stone-50 rounded-2xl">
-                          <div>
-                            <p className="font-semibold text-stone-900">{course.course_name}</p>
-                            <p className="text-sm text-stone-500">{course.program_name} - {course.year} {course.semester}</p>
-                          </div>
-                          <div className="flex items-center gap-2">
-                            <span className="text-sm text-stone-500">{course.enrolled_count || 0} students</span>
-                            <button 
-                              onClick={() => { setActiveTab('my-classes'); }}
-                              className="px-3 py-1 bg-emerald-600 text-white text-xs font-bold rounded-lg hover:bg-emerald-700"
-                            >
-                              View
-                            </button>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <p className="text-stone-500 text-center py-4">No courses assigned yet.</p>
-                  )}
-                </div>
-              </>
-            )}
-
-            {/* Accountant Overview */}
-            {user?.role === 'accountant' && (
-              <>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                  <div className="bg-white p-6 rounded-3xl border border-stone-200 shadow-sm">
-                    <div className="w-12 h-12 bg-blue-500 rounded-2xl flex items-center justify-center text-white mb-4">
-                      <CreditCard size={24} />
-                    </div>
-                    <p className="text-sm font-medium text-stone-500">Total Payments</p>
-                    <h3 className="text-2xl font-bold text-stone-900 mt-1">45</h3>
-                  </div>
-                  <div className="bg-white p-6 rounded-3xl border border-stone-200 shadow-sm">
-                    <div className="w-12 h-12 bg-emerald-500 rounded-2xl flex items-center justify-center text-white mb-4">
-                      <CreditCard size={24} />
-                    </div>
-                    <p className="text-sm font-medium text-stone-500">Verified</p>
-                    <h3 className="text-2xl font-bold text-stone-900 mt-1">38</h3>
-                  </div>
-                  <div className="bg-white p-6 rounded-3xl border border-stone-200 shadow-sm">
-                    <div className="w-12 h-12 bg-orange-500 rounded-2xl flex items-center justify-center text-white mb-4">
-                      <CreditCard size={24} />
-                    </div>
-                    <p className="text-sm font-medium text-stone-500">Pending</p>
-                    <h3 className="text-2xl font-bold text-stone-900 mt-1">7</h3>
-                  </div>
-                </div>
-
-                <div className="bg-white rounded-3xl border border-stone-200 shadow-sm p-6">
-                  <h3 className="font-bold text-stone-900 mb-4">Recent Payments</h3>
-                  <div className="space-y-3">
-                    {invoices.length > 0 ? invoices.slice(0, 5).map((invoice: any, i: number) => (
-                      <div key={i} className="flex items-center justify-between p-4 bg-stone-50 rounded-2xl">
-                        <div>
-                          <p className="font-semibold text-stone-900">{invoice.student_name || 'Student'}</p>
-                          <p className="text-sm text-stone-500">{invoice.description || 'Payment'}</p>
-                        </div>
-                        <div className="text-right">
-                          <p className="font-bold text-stone-900">{invoice.amount} ETB</p>
-                          <span className={`px-2 py-0.5 rounded text-xs font-bold ${
-                            invoice.status === 'verified' ? 'bg-emerald-50 text-emerald-600' : 
-                            invoice.status === 'pending' ? 'bg-orange-50 text-orange-600' : 'bg-red-50 text-red-600'
-                          }`}>
-                            {invoice.status}
-                          </span>
-                        </div>
-                      </div>
-                    )) : (
-                      <p className="text-stone-500 text-center py-4">No payments found.</p>
-                    )}
-                  </div>
-                </div>
-              </>
-            )}
           </div>
         )}
 
@@ -1148,15 +1250,16 @@ export default function Dashboard() {
           </div>
         )}
 
-        {activeTab === 'content-admin' && (user?.role === 'superadmin' || user?.role === 'branch_admin') && (
+        {activeTab === 'content-admin' && (user?.role === 'superadmin' || user?.role === 'admin') && (
           <ContentAdmin />
         )}
 
+        {activeTab === 'admissions' && (user?.role === 'superadmin' || user?.role === 'admin') && (
+          <PublicAdmissionsManagement />
+        )}
+
         {activeTab === 'registration' && user?.role === 'student' && (
-          <SemesterRegistration onRegistered={() => {
-            // After semester registration, show course registration
-            setTimeout(() => setActiveTab('registration'), 2000);
-          }} />
+          <StudentRegistrationCenter embedded />
         )}
 
         {activeTab === 'my-courses' && user?.role === 'student' && (
@@ -1224,7 +1327,7 @@ export default function Dashboard() {
                   <BookOpen size={48} className="text-stone-300 mx-auto mb-4" />
                   <p className="text-stone-500">No enrolled courses yet.</p>
                   <button 
-                    onClick={() => setActiveTab('registration')}
+                    onClick={() => navigate('/student-registration')}
                     className="mt-4 px-4 py-2 bg-emerald-600 text-white text-sm font-bold rounded-xl hover:bg-emerald-700"
                   >
                     Register for Courses
@@ -1244,10 +1347,10 @@ export default function Dashboard() {
                 </div>
                 <div>
                   <h3 className="text-xl font-bold text-stone-400">Finance Management</h3>
-                  <p className="text-sm text-stone-500">Payment system is disabled</p>
+                  <p className="text-sm text-stone-500">Online payment gateway is not enabled</p>
                 </div>
               </div>
-              <p className="text-stone-500">The payment system has been disabled. All students are automatically verified for registration without payment.</p>
+              <p className="text-stone-500">Admissions payments are handled from the Admissions Queue where staff can mark payment received and then commit the registration.</p>
             </div>
           </div>
         )}
@@ -1256,16 +1359,20 @@ export default function Dashboard() {
           <IntegrationSettings />
         )}
 
-        {activeTab === 'registration-periods' && (user?.role === 'superadmin' || user?.role === 'branch_admin') && (
+        {activeTab === 'registration-periods' && (user?.role === 'superadmin' || user?.role === 'admin') && (
           <RegistrationPeriodManager />
         )}
 
-        {activeTab === 'credit-hours' && (user?.role === 'superadmin' || user?.role === 'branch_admin') && (
+        {activeTab === 'credit-hours' && (user?.role === 'superadmin' || user?.role === 'admin') && (
           <CreditHourManager />
         )}
 
-        {activeTab === 'user-management' && (user?.role === 'superadmin' || user?.role === 'branch_admin') && (
+        {activeTab === 'user-management' && (user?.role === 'superadmin' || user?.role === 'admin') && (
           <UserManagement />
+        )}
+
+        {activeTab === 'marketing-subscribers' && (user?.role === 'superadmin' || user?.role === 'admin') && (
+          <MarketingSubscribers />
         )}
 
         {isEditModalOpen && selectedStudent && (
@@ -1281,7 +1388,7 @@ export default function Dashboard() {
             unreadCount={unreadCount}
             onClose={() => setShowNotifications(false)}
             onMarkAllRead={async () => {
-              await axios.post('/api/notifications/read', {}, { headers: { Authorization: `Bearer ${token}` } });
+              await axios.post('/api/notifications/read', {});
               setNotifications(notifications.map((notification) => ({ ...notification, is_read: 1 })));
               setUnreadCount(0);
             }}

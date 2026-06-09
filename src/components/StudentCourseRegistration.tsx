@@ -52,10 +52,9 @@ export default function StudentCourseRegistration() {
 
   const fetchCourses = async () => {
     try {
-      const headers = { Authorization: `Bearer ${token}` };
       const [coursesRes, periodRes] = await Promise.all([
-        axios.get('/api/courses/available', { headers }),
-        axios.get('/api/registration-periods/current', { headers }).catch(() => ({ data: { period: null } }))
+        axios.get('/api/courses/available'),
+        axios.get('/api/registration-periods/current').catch(() => ({ data: { period: null } }))
       ]);
       
       let fetchedCourses = coursesRes.data.map((c: any) => ({
@@ -103,13 +102,11 @@ export default function StudentCourseRegistration() {
     if (!canRegister) return;
     setProcessing(true);
     try {
-      const headers = { Authorization: `Bearer ${token}` };
-      
       for (const course of selectedCourses) {
         await axios.post('/api/enrollments', { 
           course_offering_id: course.id,
           is_audit: false 
-        }, { headers });
+        });
       }
 
       showToast('Registration complete! You are now enrolled in ' + selectedCourses.length + ' courses.', 'success');

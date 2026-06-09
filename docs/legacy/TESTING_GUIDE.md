@@ -71,7 +71,7 @@ curl -X POST http://localhost:3000/api/sms/send \
 
 #### **Option B: Via Dashboard**
 
-1. Login as admin (`admin` / `admin123`)
+1. Login as admin (`admin` / `nabiot123`)
 2. Go to **Integrations** tab
 3. Find SMS Testing section
 4. Enter phone: `+251913224991`
@@ -213,7 +213,7 @@ curl http://localhost:3000/api/parent/child/1/grades \
 
 5. **Test login:**
    - Username: `admin`
-   - Password: `admin123`
+   - Password: `nabiot123`
 
 ---
 

@@ -101,7 +101,7 @@ You should see:
 
 3. **Login to dashboard** first (to get token):
    - Username: `admin`
-   - Password: `admin123`
+   - Password: `nabiot123`
 
 4. **Go back to test page** - token auto-loads
 

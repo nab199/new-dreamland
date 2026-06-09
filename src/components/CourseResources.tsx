@@ -64,14 +64,13 @@ export default function CourseResources({ facultyCourses, enrollments }: CourseR
       
       setIsLoading(true);
       try {
-        const headers = { Authorization: `Bearer ${token}` };
         let allResources: Resource[] = [];
 
         if (isFaculty && facultyCourses.length > 0) {
           // Fetch resources for each faculty course
           const promises = facultyCourses.map(async (course) => {
             try {
-              const res = await axios.get(`/api/courses/${course.id}/materials`, { headers });
+              const res = await axios.get(`/api/courses/${course.id}/materials`);
               return res.data.map((r: any) => ({
                 ...r,
                 course_offering_id: course.id,
@@ -88,7 +87,7 @@ export default function CourseResources({ facultyCourses, enrollments }: CourseR
           // Fetch resources for enrolled courses
           const promises = enrollments.map(async (enrollment: any) => {
             try {
-              const res = await axios.get(`/api/courses/${enrollment.course_offering_id}/materials`, { headers });
+              const res = await axios.get(`/api/courses/${enrollment.course_offering_id}/materials`);
               return res.data.map((r: any) => ({
                 ...r,
                 course_offering_id: enrollment.course_offering_id,
@@ -118,7 +117,6 @@ export default function CourseResources({ facultyCourses, enrollments }: CourseR
   const handleDownload = async (resource: Resource) => {
     try {
       const response = await axios.get(`/api/resources/${resource.id}/download`, {
-        headers: { Authorization: `Bearer ${token}` },
         responseType: 'blob'
       });
       const url = window.URL.createObjectURL(new Blob([response.data]));
@@ -168,7 +166,6 @@ export default function CourseResources({ facultyCourses, enrollments }: CourseR
         formData,
         {
           headers: {
-            Authorization: `Bearer ${token}`,
             'Content-Type': 'multipart/form-data'
           }
         }
@@ -203,9 +200,7 @@ export default function CourseResources({ facultyCourses, enrollments }: CourseR
     if (!confirm('Are you sure you want to delete this resource?')) return;
     
     try {
-      await axios.delete(`/api/resources/${id}`, {
-        headers: { Authorization: `Bearer ${token}` }
-      });
+      await axios.delete(`/api/resources/${id}`);
       setResources(resources.filter(r => r.id !== id));
       showToast('Resource deleted successfully!', 'success');
     } catch (err: any) {

@@ -39,7 +39,7 @@ Write-Host ""
 Write-Host "📋 Next Steps:" -ForegroundColor Cyan
 Write-Host "1. Edit .env.local and add your:"
 Write-Host "   - VITE_API_BASE_URL (your Render backend URL)"
-Write-Host "   - SUPABASE_URL and SUPABASE_ANON_KEY"
+Write-Host "   - JWT_SECRET and any other local backend secrets"
 Write-Host ""
 Write-Host "2. Generate PWA icons:"
 Write-Host "   - Run: npm run dev"

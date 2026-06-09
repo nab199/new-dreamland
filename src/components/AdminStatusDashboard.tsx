@@ -101,7 +101,7 @@ export default function AdminStatusDashboard() {
         <div>
           <h3 className="text-lg font-black text-emerald-900">System Fully Functional</h3>
           <p className="text-emerald-700 font-medium leading-relaxed opacity-80">
-            All primary services are operational. Automated backups are scheduled for 12:00 AM daily. 
+            All primary services are operational. Automated backups are scheduled for 2:00 AM daily. 
             Real-time monitoring is active for all external API connections.
           </p>
         </div>

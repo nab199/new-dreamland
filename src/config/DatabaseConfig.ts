@@ -12,7 +12,7 @@ let pool: pg.Pool | null = null;
 let sqliteDb: Database.Database | null = null;
 
 if (usePostgres) {
-  console.log("🚀 Using PostgreSQL/Supabase Database");
+  console.log("🚀 Using PostgreSQL Database");
   
   // SECURITY: Configure SSL based on environment
   const isProduction = process.env.NODE_ENV === 'production';
@@ -382,3 +382,4 @@ export const db: DatabaseInterface = {
 };
 
 export const usePostgresMode = usePostgres;
+

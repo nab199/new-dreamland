@@ -1,0 +1,19 @@
+# https://www.robotstxt.org/robotstxt.html
+User-agent: *
+Allow: /
+
+# Block admin and dashboard from search engines
+Disallow: /dashboard/
+Disallow: /profile
+Disallow: /register-student
+
+# Allow crawling of public pages
+Allow: /$
+Allow: /login
+Allow: /public-registration
+
+# Sitemap location
+Sitemap: https://dreamlandcollege.edu.et/sitemap.xml
+
+# Crawl delay for polite bots
+Crawl-delay: 1

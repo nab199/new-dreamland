@@ -43,8 +43,7 @@ export default function RegistrationManagement() {
 
   const fetchSemesters = async () => {
     try {
-      const headers = { Authorization: `Bearer ${token}` };
-      const res = await axios.get('/api/semesters', { headers });
+      const res = await axios.get('/api/semesters');
       setSemesters(res.data);
       if (res.data.length > 0 && !selectedSemester) {
         const activeSem = res.data.find((s: any) => s.is_active);
@@ -58,12 +57,11 @@ export default function RegistrationManagement() {
   const fetchRegistrations = async () => {
     setLoading(true);
     try {
-      const headers = { Authorization: `Bearer ${token}` };
       const params: any = {};
       if (filter !== 'all') params.status = filter;
       if (selectedSemester) params.semester_id = selectedSemester;
       
-      const res = await axios.get('/api/semester-registrations', { headers, params });
+      const res = await axios.get('/api/semester-registrations', { params });
       setRegistrations(res.data);
     } catch (err) {
       console.error('Failed to fetch registrations:', err);
@@ -75,8 +73,7 @@ export default function RegistrationManagement() {
   const handleApprove = async (id: number) => {
     setActionLoading('approve');
     try {
-      const headers = { Authorization: `Bearer ${token}` };
-      await axios.put(`/api/semester-registrations/${id}/approve`, {}, { headers });
+      await axios.put(`/api/semester-registrations/${id}/approve`, {});
       showToast('Registration approved successfully', 'success');
       fetchRegistrations();
       setSelectedReg(null);
@@ -93,8 +90,7 @@ export default function RegistrationManagement() {
     
     setActionLoading('ban');
     try {
-      const headers = { Authorization: `Bearer ${token}` };
-      await axios.put(`/api/semester-registrations/${id}/ban`, { reason }, { headers });
+      await axios.put(`/api/semester-registrations/${id}/ban`, { reason });
       showToast('Student banned from registration', 'success');
       fetchRegistrations();
       setSelectedReg(null);
@@ -108,8 +104,7 @@ export default function RegistrationManagement() {
   const handleAllow = async (id: number) => {
     setActionLoading('allow');
     try {
-      const headers = { Authorization: `Bearer ${token}` };
-      await axios.put(`/api/semester-registrations/${id}/allow`, {}, { headers });
+      await axios.put(`/api/semester-registrations/${id}/allow`, {});
       showToast('Student allowed to register', 'success');
       fetchRegistrations();
       setSelectedReg(null);

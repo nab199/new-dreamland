@@ -1,5 +1,5 @@
-import { db } from '../config/DatabaseConfig';
-import { IDEMPOTENCY_EXPIRY_HOURS, validateIdempotencyKey, IdempotencyRecord } from '../types/idempotency';
+import { db } from '../config/DatabaseConfig.js';
+import { IDEMPOTENCY_EXPIRY_HOURS, validateIdempotencyKey, IdempotencyRecord } from '../types/idempotency.js';
 import crypto from 'crypto';
 
 export class IdempotencyService {

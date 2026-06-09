@@ -19,6 +19,9 @@ ALTER TABLE users ADD COLUMN locked_until TEXT;
 -- Add email for password reset functionality
 ALTER TABLE users ADD COLUMN email TEXT;
 
+-- Add Clerk user linkage for Clerk authentication migration
+ALTER TABLE users ADD COLUMN clerk_user_id TEXT;
+
 -- ========================================
 -- 3. Update Existing Admin User
 -- ========================================
@@ -39,6 +42,9 @@ CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
 -- Index for faster username lookups (login)
 CREATE INDEX IF NOT EXISTS idx_users_username ON users(username);
 
+-- Index for Clerk account lookups
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_clerk_user_id ON users(clerk_user_id);
+
 -- Index for token lookups (password reset tokens)
 CREATE INDEX IF NOT EXISTS idx_reset_tokens_token ON password_reset_tokens(token);
 
@@ -49,6 +55,10 @@ CREATE INDEX IF NOT EXISTS idx_reset_tokens_user_id ON password_reset_tokens(use
 CREATE INDEX IF NOT EXISTS idx_registration_otps_identifier ON registration_otps(identifier);
 CREATE INDEX IF NOT EXISTS idx_audit_logs_user_id ON audit_logs(user_id);
 CREATE INDEX IF NOT EXISTS idx_audit_logs_created_at ON audit_logs(created_at);
+CREATE INDEX IF NOT EXISTS idx_admission_applications_phone ON admission_applications(phone);
+CREATE INDEX IF NOT EXISTS idx_admission_applications_status ON admission_applications(status);
+CREATE INDEX IF NOT EXISTS idx_admission_applications_payment_status ON admission_applications(payment_status);
+CREATE INDEX IF NOT EXISTS idx_admission_applications_submitted_at ON admission_applications(submitted_at);
 
 -- ========================================
 -- 5. Verification Queries
@@ -151,6 +161,56 @@ ALTER TABLE courses ADD COLUMN degree_level TEXT;
 -- Sample data update (optional - update existing courses to have degree_level)
 -- UPDATE courses SET degree_level = 'Degree' WHERE code LIKE 'CS%' OR code LIKE 'ENG%';
 -- UPDATE courses SET degree_level = 'Diploma' WHERE code LIKE 'DIP%';
+
+-- ========================================
+-- 10. Scheduling and Enrollment Compatibility (May 2026)
+-- ========================================
+-- These columns keep the local SQLite database aligned with the API:
+-- - enrollments.is_audit is required by enrollment and academic status logic
+-- - course_offerings.program_id is used by schedule queries and admin setup
+-- - class_schedule.faculty_id is used by schedule creation and faculty views
+
+ALTER TABLE enrollments ADD COLUMN is_audit INTEGER DEFAULT 0;
+ALTER TABLE course_offerings ADD COLUMN program_id INTEGER;
+ALTER TABLE class_schedule ADD COLUMN faculty_id INTEGER;
+
+-- ========================================
+-- 11. Public Admissions Queue (May 2026)
+-- ========================================
+-- Stores online admissions before payment confirmation and admin commitment.
+
+CREATE TABLE IF NOT EXISTS admission_applications (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  full_name TEXT NOT NULL,
+  birth_date TEXT,
+  birth_year TEXT,
+  region TEXT,
+  zone TEXT,
+  woreda TEXT,
+  kebele TEXT,
+  phone TEXT NOT NULL,
+  emergency_name TEXT,
+  emergency_phone TEXT,
+  program_id INTEGER,
+  program_degree TEXT,
+  student_type TEXT,
+  branch_id INTEGER,
+  previous_grade TEXT,
+  password_hash TEXT NOT NULL,
+  payment_status TEXT DEFAULT 'pending',
+  payment_method TEXT,
+  payment_reference TEXT,
+  payment_amount REAL DEFAULT 0,
+  status TEXT DEFAULT 'pending_payment',
+  notes TEXT,
+  committed_user_id INTEGER,
+  committed_student_id INTEGER,
+  reviewed_by INTEGER,
+  reviewed_at DATETIME,
+  submitted_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  paid_at DATETIME,
+  committed_at DATETIME
+);
 
 -- ========================================
 -- END OF MIGRATION

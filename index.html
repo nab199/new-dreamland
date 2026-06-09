@@ -3,26 +3,126 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="description" content="Dreamland College Management System - A comprehensive platform for managing college operations" />
+    <meta name="description" content="Dreamland College - Accredited degree programs, modern learning, and student-centered higher education in Ethiopia." />
     <meta name="theme-color" content="#059669" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="apple-mobile-web-app-title" content="Dreamland" />
     <title>Dreamland College</title>
+    
+    <!-- Open Graph Meta Tags -->
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://dreamlandcollege.edu.et/" />
+    <meta property="og:title" content="Dreamland College - Higher Education in Ethiopia" />
+    <meta property="og:description" content="Dreamland College - Accredited degree programs, modern learning, and student-centered higher education in Ethiopia." />
+    <meta property="og:image" content="https://dreamlandcollege.edu.et/og-image.jpg" />
+    <meta property="og:site_name" content="Dreamland College" />
+    <meta property="og:locale" content="en_US" />
+    <meta property="og:locale:alternate" content="am_ET" />
+
+    <!-- Twitter Card Meta Tags -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:site" content="@dreamlandcollege" />
+    <meta name="twitter:title" content="Dreamland College - Higher Education in Ethiopia" />
+    <meta name="twitter:description" content="Dreamland College - Accredited degree programs, modern learning, and student-centered higher education in Ethiopia." />
+    <meta name="twitter:image" content="https://dreamlandcollege.edu.et/og-image.jpg" />
+
+    <!-- Canonical & Hreflang -->
+    <link rel="canonical" href="https://dreamlandcollege.edu.et/" />
+    <link rel="alternate" hreflang="en" href="https://dreamlandcollege.edu.et/" />
+    <link rel="alternate" hreflang="am" href="https://dreamlandcollege.edu.et/?lang=am" />
+    <link rel="alternate" hreflang="x-default" href="https://dreamlandcollege.edu.et/" />
+
+    <!-- Robots -->
+    <meta name="robots" content="index, follow" />
+
     <link rel="icon" type="image/jfif" href="/images.jfif" />
     <link rel="apple-touch-icon" href="/images.jfif" />
     <link rel="manifest" href="/manifest.json" />
-    <meta name="theme-color" content="#1e40af" />
+
+    <!-- JSON-LD Structured Data -->
+    <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "CollegeOrUniversity",
+      "name": "Dreamland College",
+      "url": "https://dreamlandcollege.edu.et",
+      "logo": "https://dreamlandcollege.edu.et/images.jfif",
+      "description": "Dreamland College offers accredited degree programs, modern learning, and student-centered higher education in Ethiopia.",
+      "address": {
+        "@type": "PostalAddress",
+        "addressCountry": "ET",
+        "addressRegion": "Addis Ababa",
+        "addressLocality": "Addis Ababa"
+      },
+      "contactPoint": {
+        "@type": "ContactPoint",
+        "contactType": "admissions",
+        "email": "info@dreamlandcollege.edu.et"
+      },
+      "sameAs": [
+        "https://www.facebook.com/dreamlandcollege",
+        "https://www.twitter.com/dreamlandcollege",
+        "https://www.instagram.com/dreamlandcollege"
+      ],
+      "hasOfferCatalog": {
+        "@type": "OfferCatalog",
+        "name": "Academic Programs",
+        "itemListElement": [
+          {
+            "@type": "Course",
+            "name": "Computer Science",
+            "description": "Bachelor of Science in Computer Science"
+          },
+          {
+            "@type": "Course",
+            "name": "Business Administration",
+            "description": "Bachelor of Business Administration"
+          },
+          {
+            "@type": "Course",
+            "name": "Engineering",
+            "description": "Bachelor of Engineering programs"
+          }
+        ]
+      }
+    }
+    </script>
+
+    <!-- FAQ Schema -->
+    <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "FAQPage",
+      "mainEntity": [
+        {
+          "@type": "Question",
+          "name": "What programs does Dreamland College offer?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Dreamland College offers accredited degree programs in Computer Science, Business Administration, Engineering, and other fields."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "How can I apply to Dreamland College?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "You can apply online through our student registration portal or visit our campus for in-person assistance."
+          }
+        }
+      ]
+    }
+    </script>
   </head>
   <body>
     <div id="root"></div>
     <noscript>
       <div style="padding: 20px; font-family: sans-serif; text-align: center;">
         <h1>JavaScript Required</h1>
-        <p>Please enable JavaScript to use Dreamland College Management System.</p>
+        <p>Please enable JavaScript to view the Dreamland College website.</p>
       </div>
     </noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
-

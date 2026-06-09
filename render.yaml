@@ -16,11 +16,6 @@ services:
         value: https://new-dreamland.onrender.com
       - key: ALLOWED_ORIGINS
         value: https://new-dreamland.onrender.com,exp://localhost:8081
-      # Supabase Configuration - Add your values from Supabase dashboard
-      - key: VITE_SUPABASE_URL
-        value: YOUR_SUPABASE_URL
-      - key: VITE_SUPABASE_ANON_KEY
-        value: YOUR_SUPABASE_ANON_KEY
       # SMS - AfroMessage (update with your API key)
       - key: AFROMESSAGE_API_KEY
         value: YOUR_AFROMESSAGE_API_KEY

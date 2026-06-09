@@ -34,17 +34,16 @@ export default defineConfig(({mode}) => {
       minify: 'esbuild',
       chunkSizeWarningLimit: 1000,
       rollupOptions: {
-        output: {
-          manualChunks: {
-            'vendor-react': ['react', 'react-dom', 'react-router-dom'],
-            'vendor-ui': ['framer-motion', 'lucide-react'],
-            'vendor-charts': ['recharts'],
-            'vendor-utils': ['axios', 'i18next', 'react-i18next'],
-            'vendor-supabase': ['@supabase/supabase-js'],
+          output: {
+            manualChunks: {
+              'vendor-react': ['react', 'react-dom', 'react-router-dom'],
+              'vendor-ui': ['framer-motion', 'lucide-react'],
+              'vendor-charts': ['recharts'],
+              'vendor-utils': ['axios', 'i18next', 'react-i18next'],
+            },
           },
         },
       },
-    },
     optimizeDeps: {
       include: ['react', 'react-dom', 'react-router-dom'],
     },

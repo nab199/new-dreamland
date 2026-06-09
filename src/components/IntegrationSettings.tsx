@@ -52,12 +52,10 @@ export default function IntegrationSettings({}: IntegrationSettingsProps) {
     if (!token) return;
     setIsLoading(true);
     try {
-      const headers = { Authorization: `Bearer ${token}` };
-      
       // Load from API
       const [systemRes, integrationsRes] = await Promise.all([
-        axios.get('/api/settings/system', { headers }).catch(() => ({ data: {} })),
-        axios.get('/api/settings/integrations', { headers }).catch(() => ({ data: {} }))
+        axios.get('/api/settings/system').catch(() => ({ data: {} })),
+        axios.get('/api/settings/integrations').catch(() => ({ data: {} }))
       ]);
 
       // Set from loaded settings or fall back to env defaults
@@ -96,14 +94,12 @@ export default function IntegrationSettings({}: IntegrationSettingsProps) {
     if (!token) return;
     setIsSaving(true);
     try {
-      const headers = { Authorization: `Bearer ${token}` };
-      
       let data: any = {};
       if (category === 'sms') data.sms = smsSettings;
       else if (category === 'email') data.email = emailSettings;
       else if (category === 'ai') data.ai = aiSettings;
 
-      await axios.post('/api/settings/integrations', data, { headers });
+      await axios.post('/api/settings/integrations', data);
       showToast(`${category.toUpperCase()} settings saved successfully!`, 'success');
     } catch (err: any) {
       showToast(err.response?.data?.error || 'Failed to save settings', 'error');
@@ -116,8 +112,6 @@ export default function IntegrationSettings({}: IntegrationSettingsProps) {
     if (!token) return;
     setIsTesting(type);
     try {
-      const headers = { Authorization: `Bearer ${token}` };
-      
       // For demo, just show success after delay
       await new Promise(resolve => setTimeout(resolve, 1500));
       showToast(`${type} connection test passed!`, 'success');
@@ -355,10 +349,10 @@ export default function IntegrationSettings({}: IntegrationSettingsProps) {
           </div>
           <div>
             <h3 className="text-xl font-bold text-stone-400">Payment Configuration</h3>
-            <p className="text-sm text-stone-500">Payment system is disabled</p>
+            <p className="text-sm text-stone-500">External gateway is disabled; admissions payment review is manual</p>
           </div>
         </div>
-        <p className="text-stone-500 text-sm">The payment system has been disabled. No payment configuration is required.</p>
+        <p className="text-stone-500 text-sm">The registration queue still supports manual payment confirmation and commit actions from the admin admissions screen.</p>
       </div>
 
       {/* AI Settings */}

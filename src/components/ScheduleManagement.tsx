@@ -79,7 +79,7 @@ export default function ScheduleManagement({ facultyCourses, schedule, branches 
     semester: 'Year 1, Sem 1'
   });
 
-  const isAdmin = user?.role === 'superadmin' || user?.role === 'branch_admin';
+  const isAdmin = user?.role === 'superadmin' || user?.role === 'admin';
   const isFaculty = user?.role === 'faculty';
 
   // Fetch schedule data from API
@@ -89,15 +89,13 @@ export default function ScheduleManagement({ facultyCourses, schedule, branches 
       
       setIsLoading(true);
       try {
-        const headers = { Authorization: `Bearer ${token}` };
-        
         // Fetch schedule based on role
         if (isAdmin) {
           const [scheduleRes, roomsRes, facultiesRes, coursesRes] = await Promise.all([
-            axios.get('/api/schedule', { headers }).catch(() => ({ data: [] })),
-            axios.get('/api/rooms', { headers }).catch(() => ({ data: [] })),
-            axios.get('/api/users/faculty', { headers }).catch(() => ({ data: [] })),
-            axios.get('/api/courses', { headers }).catch(() => ({ data: [] }))
+            axios.get('/api/schedule').catch(() => ({ data: [] })),
+            axios.get('/api/rooms').catch(() => ({ data: [] })),
+            axios.get('/api/users/faculty').catch(() => ({ data: [] })),
+            axios.get('/api/courses').catch(() => ({ data: [] }))
           ]);
           
           setSchedules(scheduleRes.data || []);
@@ -105,7 +103,7 @@ export default function ScheduleManagement({ facultyCourses, schedule, branches 
           setFaculties(facultiesRes.data.map((u: any) => ({ id: u.id, name: u.full_name, department: u.role })));
           setCourses(coursesRes.data || []);
         } else if (isFaculty) {
-          const scheduleRes = await axios.get('/api/faculty/schedule', { headers }).catch(() => ({ data: [] }));
+          const scheduleRes = await axios.get('/api/faculty/schedule').catch(() => ({ data: [] }));
           setSchedules(scheduleRes.data || []);
         } else {
           // Student - use schedule from props
@@ -129,8 +127,6 @@ export default function ScheduleManagement({ facultyCourses, schedule, branches 
     }
 
     try {
-      const headers = { Authorization: `Bearer ${token}` };
-      
       // Create schedule on server
       const response = await axios.post('/api/schedule', {
         day_of_week: newSchedule.day_of_week,
@@ -140,7 +136,7 @@ export default function ScheduleManagement({ facultyCourses, schedule, branches 
         faculty_id: parseInt(newSchedule.faculty_id),
         room_id: parseInt(newSchedule.room_id),
         semester: newSchedule.semester
-      }, { headers });
+      });
 
       const addedSchedule = response.data;
       
@@ -185,9 +181,7 @@ export default function ScheduleManagement({ facultyCourses, schedule, branches 
     if (!confirm('Are you sure you want to delete this schedule entry?')) return;
     
     try {
-      await axios.delete(`/api/schedule/${id}`, {
-        headers: { Authorization: `Bearer ${token}` }
-      });
+      await axios.delete(`/api/schedule/${id}`);
       setSchedules(schedules.filter(s => s.id !== id));
       showToast('Schedule entry deleted', 'success');
     } catch (err: any) {

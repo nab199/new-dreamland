@@ -7,32 +7,27 @@ import dotenv from "dotenv";
 import multer from "multer";
 import fs from "fs";
 import crypto from "crypto";
-import { CBEVerificationService } from './src/services/payment/cbeVerificationService';
-import { authConfig } from './src/config/AuthConfig';
+import { CBEVerificationService } from './src/services/payment/cbeVerificationService.js';
+import { authConfig } from './src/config/AuthConfig.js';
 import bcrypt from 'bcryptjs';
 import rateLimit from 'express-rate-limit';
 import { parse } from 'csv-parse/sync';
 import helmet from 'helmet';
 import cors from 'cors';
 import { v4 as uuidv4 } from 'uuid';
+import cookieParser from 'cookie-parser';
+import csurf from 'csurf';
 
-import { db, usePostgresMode as usePostgres } from './src/config/DatabaseConfig';
-import { validatePaymentInsert, validateStudentUpdate, isStrictVerificationSignal } from './src/types/strict';
-import { validateDoubleEntry } from './src/types/ledger';
-import { IDEMPOTENCY_HEADER, validateIdempotencyKey } from './src/types/idempotency';
-import { idempotencyService } from './src/services/idempotencyService';
-import { ledgerService } from './src/services/ledgerService';
+import { db, usePostgresMode as usePostgres } from './src/config/DatabaseConfig.js';
+import { validatePaymentInsert, validateStudentUpdate, isStrictVerificationSignal } from './src/types/strict.js';
+import { validateDoubleEntry } from './src/types/ledger.js';
+import { IDEMPOTENCY_HEADER, validateIdempotencyKey } from './src/types/idempotency.js';
+import { idempotencyService } from './src/services/idempotencyService.js';
+import { ledgerService } from './src/services/ledgerService.js';
+import { createAuthorizeMiddleware, createStudentCredentialGenerator, normalizeRole, normalizeUser, executeTransaction } from './src/server/authHelpers.js';
 
 dotenv.config();
 dotenv.config({ path: '.env.local' });
-
-// SECURITY: Enforce secure JWT_SECRET in production
-if (process.env.NODE_ENV === 'production' && (!process.env.JWT_SECRET || process.env.JWT_SECRET === 'fallback-secret-change-me')) {
-  console.error("FATAL ERROR: JWT_SECRET is not set or is insecure in production environment.");
-  process.exit(1);
-}
-
-const JWT_SECRET = process.env.JWT_SECRET || "fallback-secret-change-me";
 
 const cbeVerifier = new CBEVerificationService();
 
@@ -129,15 +124,6 @@ async function logAction(userId: number | null, action: string, details: any) {
     console.error("Audit logging failed:", e);
   }
 }
-
-// Rate limiting
-const authLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 minutes
-  max: process.env.NODE_ENV === 'production' ? 5 : 100, // Reduced from 100 to 5 for production
-  message: { error: "Too many login attempts, please try again later." },
-  standardHeaders: true,
-  legacyHeaders: false,
-});
 
 const publicRegLimiter = rateLimit({
   windowMs: 60 * 60 * 1000, // 1 hour
@@ -271,6 +257,7 @@ async function initializeSchema() {
         semester_id INTEGER,
         grade TEXT,
         points REAL,
+        is_audit INTEGER DEFAULT 0,
         status TEXT DEFAULT 'enrolled',
         FOREIGN KEY (student_id) REFERENCES students(id),
         FOREIGN KEY (course_id) REFERENCES courses(id),
@@ -287,6 +274,44 @@ async function initializeSchema() {
         payment_method TEXT,
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
         FOREIGN KEY (student_id) REFERENCES students(id)
+      );
+
+      CREATE TABLE IF NOT EXISTS admission_applications (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        full_name TEXT NOT NULL,
+        birth_date TEXT,
+        birth_year TEXT,
+        region TEXT,
+        zone TEXT,
+        woreda TEXT,
+        kebele TEXT,
+        phone TEXT NOT NULL,
+        emergency_name TEXT,
+        emergency_phone TEXT,
+        program_id INTEGER,
+        program_degree TEXT,
+        student_type TEXT,
+        branch_id INTEGER,
+        previous_grade TEXT,
+        password_hash TEXT NOT NULL,
+        payment_status TEXT DEFAULT 'pending',
+        payment_method TEXT,
+        payment_reference TEXT,
+        payment_amount REAL DEFAULT 0,
+        status TEXT DEFAULT 'pending_payment',
+        notes TEXT,
+        committed_user_id INTEGER,
+        committed_student_id INTEGER,
+        reviewed_by INTEGER,
+        reviewed_at DATETIME,
+        submitted_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        paid_at DATETIME,
+        committed_at DATETIME,
+        FOREIGN KEY (program_id) REFERENCES programs(id),
+        FOREIGN KEY (branch_id) REFERENCES branches(id),
+        FOREIGN KEY (committed_user_id) REFERENCES users(id),
+        FOREIGN KEY (committed_student_id) REFERENCES students(id),
+        FOREIGN KEY (reviewed_by) REFERENCES users(id)
       );
 
       CREATE TABLE IF NOT EXISTS announcements (
@@ -408,13 +433,20 @@ async function initializeSchema() {
         FOREIGN KEY (journal_entry_id) REFERENCES journal_entries(id),
         FOREIGN KEY (account_id) REFERENCES accounts(id)
       );
+
+      CREATE TABLE IF NOT EXISTS marketing_subscriptions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        email TEXT,
+        phone TEXT,
+        subscribed_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      );
     `);
     
     // Safe migrations for SQLite - check if columns exist before adding
     function safeAddColumn(table: string, column: string, definition: string) {
       // SECURITY: Whitelist table and column names for dynamic SQL
-      const allowedTables = ['users', 'course_materials', 'students', 'programs', 'courses', 'academic_calendars', 'announcements', 'payments'];
-      const allowedColumns = ['failed_login_attempts', 'locked_until', 'uploaded_by', 'previous_grade', 'degree_level', 'file_url', 'student_id_code'];
+      const allowedTables = ['users', 'course_materials', 'students', 'programs', 'courses', 'academic_calendars', 'announcements', 'payments', 'enrollments', 'course_offerings', 'class_schedule'];
+      const allowedColumns = ['failed_login_attempts', 'locked_until', 'token_version', 'clerk_user_id', 'uploaded_by', 'previous_grade', 'degree_level', 'file_url', 'student_id_code', 'is_audit', 'program_id', 'faculty_id', 'birth_date', 'payment_verified', 'payment_amount', 'status'];
       
       if (!allowedTables.includes(table) || !allowedColumns.includes(column)) {
         console.warn(`[SECURITY] Prevented unsafe dynamic SQL: ${table}.${column}`);
@@ -434,10 +466,19 @@ async function initializeSchema() {
 
     safeAddColumn('users', 'failed_login_attempts', 'INTEGER DEFAULT 0');
     safeAddColumn('users', 'locked_until', 'TEXT');
+    safeAddColumn('users', 'token_version', 'INTEGER DEFAULT 0');
+    safeAddColumn('users', 'clerk_user_id', 'TEXT');
     safeAddColumn('course_materials', 'uploaded_by', 'INTEGER');
     safeAddColumn('students', 'previous_grade', 'TEXT');
+    safeAddColumn('students', 'birth_date', 'TEXT');
+    safeAddColumn('students', 'payment_verified', 'INTEGER DEFAULT 0');
+    safeAddColumn('students', 'payment_amount', 'REAL DEFAULT 0');
+    safeAddColumn('students', 'status', 'TEXT');
     safeAddColumn('programs', 'degree_level', 'TEXT');
     safeAddColumn('courses', 'degree_level', 'TEXT');
+    safeAddColumn('enrollments', 'is_audit', 'INTEGER DEFAULT 0');
+    safeAddColumn('course_offerings', 'program_id', 'INTEGER');
+    safeAddColumn('class_schedule', 'faculty_id', 'INTEGER');
     
     // Create indexes for better query performance and security
     const indexes = [
@@ -449,6 +490,10 @@ async function initializeSchema() {
       'CREATE INDEX IF NOT EXISTS idx_payments_student_id ON payments(student_id);',
       'CREATE INDEX IF NOT EXISTS idx_payments_status ON payments(status);',
       'CREATE INDEX IF NOT EXISTS idx_payments_transaction_ref ON payments(transaction_ref);',
+      'CREATE INDEX IF NOT EXISTS idx_admission_applications_phone ON admission_applications(phone);',
+      'CREATE INDEX IF NOT EXISTS idx_admission_applications_status ON admission_applications(status);',
+      'CREATE INDEX IF NOT EXISTS idx_admission_applications_payment_status ON admission_applications(payment_status);',
+      'CREATE INDEX IF NOT EXISTS idx_admission_applications_submitted_at ON admission_applications(submitted_at);',
       'CREATE INDEX IF NOT EXISTS idx_journal_entries_reference ON journal_entries(reference_type, reference_id);',
       'CREATE INDEX IF NOT EXISTS idx_journal_entries_status ON journal_entries(status);',
       'CREATE INDEX IF NOT EXISTS idx_students_user_id ON students(user_id);',
@@ -462,6 +507,10 @@ async function initializeSchema() {
     for (const indexSql of indexes) {
       try { db.exec(indexSql); } catch (e) { /* Index may already exist */ }
     }
+
+    try {
+      db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_clerk_user_id ON users(clerk_user_id);');
+    } catch (e) { /* Index may already exist */ }
     
     db.exec(`
       CREATE TABLE IF NOT EXISTS registration_periods (
@@ -502,7 +551,7 @@ async function initializeSchema() {
     `);
   } else {
     // In Postgres mode, we could run migrations here if needed
-    console.log("🐘 Supabase Schema assumed to be managed via migrations/supabase_schema.sql");
+    console.log("🐘 PostgreSQL schema should be managed via database migrations");
   }
 }
 
@@ -580,41 +629,69 @@ async function seedData() {
   const defaultSemester = await db.get("SELECT id FROM academic_calendars ORDER BY id ASC LIMIT 1") as { id?: number } | undefined;
   if (defaultSemester?.id) {
     const allCourses = await db.all("SELECT id FROM courses") as { id: number }[];
+    const programsByDegree = await db.all("SELECT id, degree_level FROM programs WHERE degree_level IS NOT NULL") as { id: number; degree_level: string }[];
     for (const course of allCourses) {
       const offeringExists = await db.get("SELECT id FROM course_offerings WHERE course_id = ? AND semester_id = ?", [course.id, defaultSemester.id]);
       if (!offeringExists) {
-        await db.run("INSERT INTO course_offerings (course_id, semester_id, capacity) VALUES (?, ?, ?)", [course.id, defaultSemester.id, 30]);
+        const courseInfo = await db.get("SELECT degree_level FROM courses WHERE id = ?", [course.id]) as { degree_level?: string } | undefined;
+        const matchingProgram = programsByDegree.find((program) => program.degree_level === courseInfo?.degree_level) || null;
+        await db.run(
+          "INSERT INTO course_offerings (course_id, semester_id, program_id, capacity) VALUES (?, ?, ?, ?)",
+          [course.id, defaultSemester.id, matchingProgram?.id || null, 30]
+        );
       }
     }
   }
 
-  const hashedPassword = await bcrypt.hash("nabiot123", 10);
-  const mockAccounts = [
-    { username: "superadmin", role: "superadmin", full_name: "Super Administrator", email: "superadmin@dreamland.edu" },
-    { username: "branch_admin", role: "branch_admin", full_name: "Branch Administrator", email: "branch_admin@dreamland.edu", branch_id: 1 },
+  const orphanedOfferings = await db.all(`
+    SELECT co.id, c.degree_level
+    FROM course_offerings co
+    JOIN courses c ON co.course_id = c.id
+    WHERE co.program_id IS NULL AND c.degree_level IS NOT NULL
+  `) as { id: number; degree_level: string }[];
+  for (const offering of orphanedOfferings) {
+    const program = await db.get("SELECT id FROM programs WHERE degree_level = ? ORDER BY id ASC LIMIT 1", [offering.degree_level]) as { id?: number } | undefined;
+    if (program?.id) {
+      await db.run("UPDATE course_offerings SET program_id = ? WHERE id = ?", [program.id, offering.id]);
+    }
+  }
+
+  const demoPassword = "nabiot123";
+  const hashedPassword = await bcrypt.hash(demoPassword, 10);
+  const demoAccounts = [
+    { username: "admin", role: "superadmin", full_name: "Super Administrator", email: "admin@dreamland.edu", branch_id: null },
+    { username: "admin_staff", role: "admin", full_name: "System Administrator", email: "admin_staff@dreamland.edu", branch_id: 1 },
     { username: "faculty", role: "faculty", full_name: "Faculty Member", email: "faculty@dreamland.edu", branch_id: 1 },
     { username: "student", role: "student", full_name: "Student User", email: "student@dreamland.edu", branch_id: 1 },
   ];
 
-  for (const account of mockAccounts) {
+  await db.run("UPDATE users SET role = 'admin' WHERE role IN ('branch_admin', 'registrar', 'accountant', 'parent')");
+
+  for (const account of demoAccounts) {
     const existing = await db.get("SELECT id FROM users WHERE username = ?", [account.username]);
-    if (!existing) {
+    if (existing) {
+      await db.run(
+        "UPDATE users SET password = ?, role = ?, full_name = ?, email = ?, branch_id = ? WHERE username = ?",
+        [hashedPassword, account.role, account.full_name, account.email, account.branch_id, account.username]
+      );
+      console.log(`Synced demo account: ${account.username} / ${demoPassword}`);
+    } else {
       await db.run(
         "INSERT INTO users (username, password, role, full_name, email, branch_id) VALUES (?, ?, ?, ?, ?, ?)",
-        [account.username, hashedPassword, account.role, account.full_name, account.email, account.branch_id || null]
+        [account.username, hashedPassword, account.role, account.full_name, account.email, account.branch_id]
       );
-      console.log(`Created mock account: ${account.username} / nabiot123`);
+      console.log(`Created demo account: ${account.username} / ${demoPassword}`);
     }
   }
 }
 
 import cron from 'node-cron';
-import { AfroMessageService } from './src/services/messaging/afroMessageService';
-import { EmailService } from './src/services/messaging/emailService';
-import { TelegramService } from './src/services/messaging/telegramService';
-import { AIService } from './src/services/ai/aiService';
-import { BackupService } from './src/services/backup/backupService';
-import { ChapaService } from './src/services/payment/chapaService';
+import { AfroMessageService } from './src/services/messaging/afroMessageService.js';
+import { EmailService } from './src/services/messaging/emailService.js';
+import { TelegramService } from './src/services/messaging/telegramService.js';
+import { AIService } from './src/services/ai/aiService.js';
+import { BackupService } from './src/services/backup/backupService.js';
+import { ChapaService } from './src/services/payment/chapaService.js';
 
 // Helper to load settings from database
 async function loadDbSettings() {
@@ -725,6 +802,12 @@ async function startServer() {
   });
 
   aiService = new AIService();
+  const historicalEnrollments = db.prepare(`
+    SELECT assignment_grade, midterm_grade, final_grade, points, grade
+    FROM enrollments
+    WHERE (assignment_grade IS NOT NULL OR midterm_grade IS NOT NULL OR final_grade IS NOT NULL OR points IS NOT NULL)
+  `).all() as { assignment_grade?: number; midterm_grade?: number; final_grade?: number; points?: number; grade?: string }[];
+  aiService.bootstrapMlModel(historicalEnrollments);
   backupService = new BackupService();
   telegramService = new TelegramService(process.env.TELEGRAM_BOT_TOKEN);
 
@@ -778,12 +861,61 @@ async function startServer() {
     },
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'X-Idempotency-Key']
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Idempotency-Key', 'X-CSRF-Token']
   }));
+  app.use(cookieParser());
   app.use(express.json({ limit: '10mb' }));
 
   // Environment validation
   const JWT_SECRET = authConfig.jwtSecret;
+
+  const authLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: process.env.NODE_ENV === 'production' ? 5 : 100,
+    message: { error: "Too many login attempts, please try again later." },
+    standardHeaders: true,
+    legacyHeaders: false,
+  });
+
+  const isProduction = process.env.NODE_ENV === 'production';
+  const accessCookieOptions = {
+    httpOnly: true,
+    secure: isProduction,
+    sameSite: 'lax' as const,
+    path: '/',
+  };
+
+  const buildCookieOptions = (maxAge?: number) => ({
+    ...accessCookieOptions,
+    maxAge,
+  });
+
+  const authenticate = (req: any, res: any, next: any) => {
+    const token = req.cookies?.dreamland_access_token || req.headers.authorization?.split(" ")[1];
+    if (!token) return res.status(401).json({ error: "Unauthorized" });
+    try {
+      const decoded: any = jwt.verify(token, JWT_SECRET);
+      const tokenUser = db.prepare("SELECT token_version FROM users WHERE id = ?").get(decoded.id) as any;
+      if (!tokenUser || Number(tokenUser.token_version || 0) !== Number(decoded.token_version || 0)) {
+        return res.status(401).json({ error: "Invalid token" });
+      }
+      req.user = { ...decoded, role: normalizeRole(decoded.role) };
+      next();
+    } catch (e) {
+      res.status(401).json({ error: "Invalid token" });
+    }
+  };
+
+  const authorize = (roles: string[]) => {
+    return (req: any, res: any, next: any) => {
+      if (!req.user) return res.status(401).json({ error: "Unauthorized" });
+      const allowedRoles = roles.map((role) => normalizeRole(role));
+      if (!allowedRoles.includes(normalizeRole(req.user.role))) {
+        return res.status(403).json({ error: "Forbidden: Insufficient permissions" });
+      }
+      next();
+    };
+  };
 
   // Public API Routes
   app.get("/api/public/branches", (req, res) => {
@@ -812,21 +944,117 @@ async function startServer() {
     }
   });
 
-  // OTP Verification for Registration (DEACTIVATED - Success by default)
+  // OTP Verification for Registration
   app.post("/api/public/send-otp", smsLimiter, async (req, res) => {
-    // Return success immediately as we no longer require OTP verification
-    res.json({ success: true, message: 'OTP verification is currently bypassed' });
+    const { phone } = req.body || {};
+
+    if (!phone || typeof phone !== 'string') {
+      return res.status(400).json({ error: "Phone number is required" });
+    }
+
+    const identifier = phone.trim();
+    const code = String(Math.floor(100000 + Math.random() * 900000));
+    const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+    const hashedCode = await bcrypt.hash(code, 10);
+
+    db.prepare("DELETE FROM registration_otps WHERE identifier = ?").run(identifier);
+    db.prepare("INSERT INTO registration_otps (identifier, code, expires_at, verified) VALUES (?, ?, ?, 0)").run(
+      identifier,
+      hashedCode,
+      expiresAt
+    );
+
+    const smsResult = await afroMessage.sendSMS(
+      identifier,
+      `Dreamland College verification code: ${code}. It expires in 10 minutes.`
+    );
+
+    if (!smsResult.success) {
+      db.prepare("DELETE FROM registration_otps WHERE identifier = ?").run(identifier);
+      return res.status(503).json({ error: "Failed to send verification code. Please try again." });
+    }
+
+    res.json({ success: true, message: "Verification code sent successfully." });
   });
 
-  app.post("/api/public/verify-otp", (req, res) => {
-    // Return success immediately as we no longer require OTP verification
-    res.json({ success: true, message: 'Verified successfully (bypassed)' });
+  app.post("/api/public/verify-otp", async (req, res) => {
+    const { phone, code } = req.body || {};
+
+    if (!phone || !code) {
+      return res.status(400).json({ error: "Phone number and verification code are required" });
+    }
+
+    const otpRecord = db.prepare(`
+      SELECT * FROM registration_otps
+      WHERE identifier = ?
+      ORDER BY created_at DESC
+      LIMIT 1
+    `).get(String(phone).trim()) as any;
+
+    if (!otpRecord) {
+      return res.status(400).json({ error: "No verification code found for this phone number" });
+    }
+
+    if (otpRecord.expires_at && new Date(otpRecord.expires_at).getTime() < Date.now()) {
+      db.prepare("DELETE FROM registration_otps WHERE identifier = ?").run(String(phone).trim());
+      return res.status(400).json({ error: "Verification code has expired. Request a new one." });
+    }
+
+    const matches = await bcrypt.compare(String(code), otpRecord.code).catch(() => false);
+    if (!matches) {
+      return res.status(400).json({ error: "Invalid verification code" });
+    }
+
+    db.prepare("UPDATE registration_otps SET verified = 1 WHERE id = ?").run(otpRecord.id);
+    res.json({ success: true, message: "Phone number verified successfully." });
   });
 
   // SECURITY: Public upload with file type validation and rate limiting
   app.post("/api/public/upload", publicUploadLimiter, uploadDocuments.single("file"), (req, res) => {
     if (!req.file) return res.status(400).json({ error: "No file uploaded" });
-    res.json({ url: `/uploads/documents/${req.file.filename}` });
+    res.json({
+      fileName: req.file.filename,
+      originalName: req.file.originalname,
+      mimetype: req.file.mimetype
+    });
+  });
+
+  app.post("/api/public/subscribe", rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 10,
+    message: { error: "Too many subscription attempts, please try again later." }
+  }), async (req, res) => {
+    const { email, phone } = req.body;
+    
+    if (!email && !phone) {
+      return res.status(400).json({ error: "Email or phone number is required" });
+    }
+
+    try {
+      // Check if already subscribed
+      let existing;
+      if (email && phone) {
+        existing = db.prepare("SELECT id FROM marketing_subscriptions WHERE email = ? OR phone = ?").get(email, phone);
+      } else if (email) {
+        existing = db.prepare("SELECT id FROM marketing_subscriptions WHERE email = ?").get(email);
+      } else {
+        existing = db.prepare("SELECT id FROM marketing_subscriptions WHERE phone = ?").get(phone);
+      }
+
+      if (existing) {
+        return res.json({ success: true, message: "You are already subscribed!" });
+      }
+
+      db.prepare("INSERT INTO marketing_subscriptions (email, phone) VALUES (?, ?)").run(email || null, phone || null);
+      
+      // Log for audit
+      await logAction(null, 'MARKETING_SUBSCRIBE', { email, phone });
+      
+      res.json({ success: true, message: "Thank you for subscribing!" });
+    } catch (error) {
+      console.error("Subscription error:", error);
+      res.status(500).json({ error: "Failed to subscribe. Please try again later." });
+    }
   });
 
   app.post("/api/public/register-student", publicRegLimiter, async (req, res) => {
@@ -834,49 +1062,334 @@ async function startServer() {
       full_name, birth_date, region, zone, woreda, kebele, 
       phone, emergency_name, emergency_phone,
       program_id, program_degree, student_type, branch_id, 
-      previous_grade, password
+      previous_grade
     } = req.body;
 
-    if (!phone) {
+    const normalizedPhone = typeof phone === 'string' ? phone.trim() : '';
+    const normalizedName = typeof full_name === 'string' ? full_name.trim() : '';
+
+    if (!normalizedName) {
+      return res.status(400).json({ error: 'Full name is required' });
+    }
+
+    if (!normalizedPhone) {
       return res.status(400).json({ error: 'Phone number is required' });
     }
 
-    const hashedPassword = await bcrypt.hash(password, 10);
+    if (!branch_id || !program_id || !program_degree || !previous_grade) {
+      return res.status(400).json({ error: 'Branch, program, degree level, and previous grade are required' });
+    }
+
+    const hashedPassword = await bcrypt.hash("password123", 10);
 
     // Generate Student ID: BRANCH-YEAR-SEQUENCE
-    const branch = db.prepare("SELECT name FROM branches WHERE id = ?").get(branch_id) as any;
-    const branchCode = branch ? branch.name.substring(0, 2).toUpperCase() : 'XX';
-    const year = new Date().getFullYear();
-    const count = db.prepare("SELECT COUNT(*) as count FROM students").get() as { count: number };
-    const student_id_code = `${branchCode}-${year}-${String(count.count + 1).padStart(4, '0')}`;
-    const username = student_id_code;
-
     try {
-      const existingPhone = db.prepare("SELECT id FROM students WHERE contact_phone = ?").get(phone) as any;
-      if (existingPhone) {
+      const existingStudent = db.prepare("SELECT id FROM students WHERE contact_phone = ?").get(normalizedPhone) as any;
+      if (existingStudent) {
         return res.status(400).json({ error: "This phone number is already registered." });
       }
 
-      const userResult = db.prepare("INSERT INTO users (username, password, role, full_name) VALUES (?, ?, ?, ?)").run(
-        username, hashedPassword, "student", full_name
-      );
+      const existingApplication = db.prepare(`
+        SELECT id, status, payment_status
+        FROM admission_applications
+        WHERE phone = ? AND status != 'committed'
+        ORDER BY submitted_at DESC
+        LIMIT 1
+      `).get(normalizedPhone) as any;
 
-      // Create student
-      const studentResult = db.prepare(`
-        INSERT INTO students (
-          user_id, student_id_code, branch_id, program_id, program_degree, student_type, 
-          birth_date, birth_place_region, birth_place_zone, birth_place_woreda, birth_place_kebele,
-          contact_phone, emergency_contact_name, emergency_contact_phone, 
-          previous_grade, academic_status, payment_verified, payment_amount
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'good_standing', 1, 0)
+      if (existingApplication) {
+        return res.status(409).json({
+          error: 'An application for this phone number already exists.',
+          status: existingApplication.status,
+          payment_status: existingApplication.payment_status
+        });
+      }
+
+      const insertApplication = db.prepare(`
+        INSERT INTO admission_applications (
+          full_name, birth_date, birth_year, region, zone, woreda, kebele,
+          phone, emergency_name, emergency_phone, program_id, program_degree,
+          student_type, branch_id, previous_grade, password_hash, payment_status, status
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 'pending_payment')
       `).run(
-        userResult.lastInsertRowid, student_id_code, branch_id, program_id, program_degree, student_type,
-        birth_date, region, zone, woreda, kebele,
-        phone, emergency_name, emergency_phone, previous_grade
+        normalizedName,
+        birth_date || null,
+        null,
+        region || null,
+        zone || null,
+        woreda || null,
+        kebele || null,
+        normalizedPhone,
+        emergency_name || null,
+        emergency_phone || null,
+        program_id,
+        program_degree,
+        student_type || null,
+        branch_id,
+        previous_grade,
+        hashedPassword
       );
 
-      logAction(null, "STUDENT_PUBLIC_REG", { phone, student_id_code });
-      res.json({ id: studentResult.lastInsertRowid, student_id_code, username });
+      const applicationId = Number(insertApplication.lastInsertRowid);
+      const admins = db.prepare(`
+        SELECT id
+        FROM users
+        WHERE role IN ('superadmin', 'admin', 'branch_admin', 'registrar')
+      `).all() as any[];
+
+      for (const admin of admins) {
+        db.prepare(`
+          INSERT INTO notifications (user_id, title, message)
+          VALUES (?, ?, ?)
+        `).run(
+          admin.id,
+          'New admission application',
+          `${normalizedName} submitted an application and is waiting for payment confirmation.`
+        );
+      }
+
+      logAction(null, "ADMISSION_PUBLIC_REG", { phone: normalizedPhone, applicationId, branch_id, program_id });
+      db.prepare("DELETE FROM registration_otps WHERE identifier = ?").run(normalizedPhone);
+      res.json({
+        application_id: applicationId,
+        status: 'pending_payment',
+        payment_status: 'pending',
+        message: 'Application submitted successfully. Please complete payment and wait for admin approval.'
+      });
+    } catch (e: any) {
+      res.status(400).json({ error: e.message });
+    }
+  });
+
+  app.get("/api/admissions", authenticate, authorize(['superadmin', 'branch_admin']), (req, res) => {
+    const { role, branch_id } = (req as any).user;
+    const { status, payment_status, search } = req.query;
+
+    const filters: string[] = [];
+    const params: any[] = [];
+
+    if (role !== 'superadmin') {
+      filters.push('a.branch_id = ?');
+      params.push(branch_id);
+    }
+
+    if (status && status !== 'all') {
+      filters.push('a.status = ?');
+      params.push(status);
+    }
+
+    if (payment_status && payment_status !== 'all') {
+      filters.push('a.payment_status = ?');
+      params.push(payment_status);
+    }
+
+    if (search && String(search).trim()) {
+      filters.push('(a.full_name LIKE ? OR a.phone LIKE ? OR a.previous_grade LIKE ?)');
+      const term = `%${String(search).trim()}%`;
+      params.push(term, term, term);
+    }
+
+    const whereClause = filters.length > 0 ? `WHERE ${filters.join(' AND ')}` : '';
+    const admissions = db.prepare(`
+      SELECT
+        a.*,
+        b.name as branch_name,
+        p.name as program_name,
+        u.full_name as reviewed_by_name,
+        su.full_name as committed_by_name
+      FROM admission_applications a
+      LEFT JOIN branches b ON a.branch_id = b.id
+      LEFT JOIN programs p ON a.program_id = p.id
+      LEFT JOIN users u ON a.reviewed_by = u.id
+      LEFT JOIN users su ON a.committed_user_id = su.id
+      ${whereClause}
+      ORDER BY a.submitted_at DESC
+    `).all(...params);
+
+    res.json(admissions);
+  });
+
+  app.put("/api/admissions/:id/payment", authenticate, authorize(['superadmin', 'branch_admin', 'accountant']), async (req, res) => {
+    const admissionId = Number(req.params.id);
+    if (!Number.isFinite(admissionId)) {
+      return res.status(400).json({ error: 'Invalid admission id' });
+    }
+
+    const paymentReference = typeof req.body?.payment_reference === 'string' ? req.body.payment_reference.trim() : '';
+    const paymentMethod = typeof req.body?.payment_method === 'string' ? req.body.payment_method.trim() : 'manual';
+    const paymentAmount = Number(req.body?.payment_amount ?? 0);
+
+    if (!paymentReference) {
+      return res.status(400).json({ error: 'Payment reference is required' });
+    }
+
+    try {
+      const result = await executeTransaction(db, (tx) => {
+        const application = tx.get(`
+          SELECT *
+          FROM admission_applications
+          WHERE id = ?
+          LIMIT 1
+        `, [admissionId]) as any;
+
+        if (!application) {
+          throw new Error('Admission application not found');
+        }
+
+        if (application.payment_status === 'paid') {
+          throw new Error('Payment has already been confirmed');
+        }
+
+        tx.run(`
+          UPDATE admission_applications
+          SET payment_status = 'paid',
+              payment_method = ?,
+              payment_reference = ?,
+              payment_amount = ?,
+              paid_at = CURRENT_TIMESTAMP,
+              reviewed_by = ?,
+              reviewed_at = CURRENT_TIMESTAMP,
+              status = 'payment_confirmed'
+          WHERE id = ?
+        `, [paymentMethod, paymentReference, Number.isFinite(paymentAmount) ? paymentAmount : 0, (req as any).user.id, admissionId]);
+
+        tx.run(`
+          INSERT INTO payments (student_id, amount, type, status, transaction_ref, payment_method)
+          VALUES (?, ?, ?, ?, ?, ?)
+        `, [
+          null,
+          Number.isFinite(paymentAmount) ? paymentAmount : 0,
+          'admission_fee',
+          'completed',
+          paymentReference,
+          paymentMethod
+        ]);
+
+        return { message: 'Payment confirmed successfully' };
+      });
+
+      logAction((req as any).user.id, 'ADMISSION_PAYMENT_CONFIRMED', { admissionId, paymentReference, paymentMethod, paymentAmount });
+      res.json(result);
+    } catch (e: any) {
+      res.status(400).json({ error: e.message });
+    }
+  });
+
+  app.post("/api/admissions/:id/commit", authenticate, authorize(['superadmin', 'branch_admin', 'registrar']), async (req, res) => {
+    const admissionId = Number(req.params.id);
+    if (!Number.isFinite(admissionId)) {
+      return res.status(400).json({ error: 'Invalid admission id' });
+    }
+
+    try {
+      const application = db.prepare(`
+        SELECT *
+        FROM admission_applications
+        WHERE id = ?
+        LIMIT 1
+      `).get(admissionId) as any;
+
+      if (!application) {
+        return res.status(404).json({ error: 'Admission application not found' });
+      }
+
+      if (application.status === 'committed') {
+        return res.json({
+          message: 'Application already committed',
+          student_id_code: application.committed_student_id || null
+        });
+      }
+
+      if (application.payment_status !== 'paid') {
+        return res.status(400).json({ error: 'Payment must be confirmed before committing the registration' });
+      }
+
+      const hashedPassword = application.password_hash || await bcrypt.hash("password123", 10);
+      const { student_id_code, username } = generateUniqueStudentCredentials(application.branch_id);
+
+      const result = await executeTransaction(db, (tx) => {
+        const existingStudent = tx.get(`
+          SELECT id
+          FROM students
+          WHERE contact_phone = ?
+          LIMIT 1
+        `, [application.phone]) as any;
+
+        if (existingStudent) {
+          throw new Error('A student with this phone number already exists');
+        }
+
+        const userResult = tx.run(`
+          INSERT INTO users (username, password, role, full_name, email, branch_id)
+          VALUES (?, ?, ?, ?, ?, ?)
+        `, [
+          username,
+          hashedPassword,
+          'student',
+          application.full_name,
+          null,
+          application.branch_id
+        ]);
+
+        const userId = Number(userResult.lastInsertRowid);
+
+        const studentResult = tx.run(`
+          INSERT INTO students (
+            user_id, student_id_code, branch_id, program_id, program_degree, student_type,
+            birth_year, birth_place_region, birth_place_zone, birth_place_woreda, birth_place_kebele,
+            contact_phone, emergency_contact_name, emergency_contact_phone,
+            previous_grade, academic_status, financial_clearance, payment_verified, payment_amount
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'good_standing', 1, 1, ?)
+        `, [
+          userId,
+          student_id_code,
+          application.branch_id,
+          application.program_id,
+          application.program_degree,
+          application.student_type,
+          application.birth_date || application.birth_year || null,
+          application.region || null,
+          application.zone || null,
+          application.woreda || null,
+          application.kebele || null,
+          application.phone,
+          application.emergency_name || null,
+          application.emergency_phone || null,
+          application.previous_grade || null,
+          application.payment_amount || 0
+        ]);
+
+        const studentId = Number(studentResult.lastInsertRowid);
+
+        tx.run(`
+          UPDATE admission_applications
+          SET status = 'committed',
+              committed_user_id = ?,
+              committed_student_id = ?,
+              reviewed_by = ?,
+              committed_at = CURRENT_TIMESTAMP
+          WHERE id = ?
+        `, [userId, studentId, (req as any).user.id, admissionId]);
+
+        if (application.payment_reference) {
+          tx.run(`
+            UPDATE payments
+            SET student_id = ?
+            WHERE transaction_ref = ? AND type = 'admission_fee'
+          `, [studentId, application.payment_reference]);
+        }
+
+        return {
+          message: 'Registration committed successfully',
+          student_id_code,
+          username,
+          student_id: studentId,
+          user_id: userId
+        };
+      });
+
+      logAction((req as any).user.id, 'ADMISSION_COMMITTED', { admissionId, committed: true });
+      res.json(result);
     } catch (e: any) {
       res.status(400).json({ error: e.message });
     }
@@ -928,26 +1441,55 @@ async function startServer() {
     return student.academic_status !== 'probation' && student.academic_status !== 'suspended';
   };
 
-  // Auth Middleware
-  const authenticate = (req: any, res: any, next: any) => {
-    const token = req.headers.authorization?.split(" ")[1];
-    if (!token) return res.status(401).json({ error: "Unauthorized" });
-    try {
-      req.user = jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] });
-      next();
-    } catch (e) {
-      res.status(401).json({ error: "Invalid token" });
+  const generateUniqueStudentCredentials = createStudentCredentialGenerator(db);
+
+  const hasCourseMaterialAccess = (user: any, courseOfferingId: number) => {
+    const normalizedRole = normalizeRole(user?.role);
+
+    if (['superadmin', 'admin'].includes(normalizedRole)) {
+      return true;
     }
+
+    if (normalizedRole === 'faculty') {
+      const assignment = db.prepare(
+        "SELECT id FROM course_offerings_faculty WHERE course_offering_id = ? AND user_id = ?"
+      ).get(courseOfferingId, user.id);
+      return !!assignment;
+    }
+
+    if (normalizedRole === 'student') {
+      const student = db.prepare("SELECT id FROM students WHERE user_id = ?").get(user.id) as any;
+      if (!student) return false;
+
+      const enrollment = db.prepare(`
+        SELECT e.id
+        FROM enrollments e
+        JOIN course_offerings co ON e.course_id = co.course_id AND e.semester_id = co.semester_id
+        WHERE co.id = ? AND e.student_id = ?
+      `).get(courseOfferingId, student.id);
+
+      return !!enrollment;
+    }
+
+    return false;
   };
 
-  const authorize = (roles: string[]) => {
-    return (req: any, res: any, next: any) => {
-      if (!req.user) return res.status(401).json({ error: "Unauthorized" });
-      if (!roles.includes(req.user.role)) {
-        return res.status(403).json({ error: "Forbidden: Insufficient permissions" });
-      }
-      next();
-    };
+  const hasStudentRecordAccess = (user: any, student: any) => {
+    const normalizedRole = normalizeRole(user?.role);
+
+    if (!student) return false;
+    if (normalizedRole === 'superadmin') return true;
+
+    if (normalizedRole === 'student') {
+      const ownStudent = db.prepare("SELECT id FROM students WHERE user_id = ?").get(user.id) as any;
+      return !!ownStudent && Number(ownStudent.id) === Number(student.id);
+    }
+
+    if (['admin', 'faculty'].includes(normalizedRole)) {
+      return Number(user.branch_id) === Number(student.branch_id);
+    }
+
+    return false;
   };
 
   // AI Chat Bot
@@ -970,6 +1512,11 @@ async function startServer() {
         status: process.env.GEMINI_API_KEY ? 'configured' : 'missing_key',
         provider: 'Google Gemini'
       },
+      ml: {
+        status: 'active',
+        provider: 'StudentMLService',
+        samples: aiService.getMlModelSummary().sampleCount
+      },
       sms: {
         status: process.env.AFROMESSAGE_API_KEY && process.env.AFROMESSAGE_API_KEY !== 'YOUR_AFROMESSAGE_API_KEY_HERE' ? 'configured' : 'demo_mode',
         provider: 'AfroMessage'
@@ -984,10 +1531,37 @@ async function startServer() {
       },
       storage: {
         uploads: fs.existsSync(path.join(__dirname, 'uploads')) ? 'writable' : 'error',
-        backups: fs.existsSync(path.join(__dirname, 'src', 'backups')) ? 'writable' : 'error'
+        backups: fs.existsSync(path.join(__dirname, 'backups')) ? 'writable' : 'error'
       }
     };
     res.json(status);
+  });
+
+  app.get("/api/admin/marketing/subscribers", authenticate, authorize(['superadmin', 'admin']), async (req, res) => {
+    try {
+      const subscribers = db.prepare("SELECT * FROM marketing_subscriptions ORDER BY subscribed_at DESC").all();
+      res.json(subscribers);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch subscribers" });
+    }
+  });
+
+  app.get("/api/admin/marketing/summary", authenticate, authorize(['superadmin', 'admin']), async (req, res) => {
+    try {
+      const total = db.prepare("SELECT COUNT(*) AS total FROM marketing_subscriptions").get() as { total: number };
+      const withEmail = db.prepare("SELECT COUNT(*) AS total FROM marketing_subscriptions WHERE email IS NOT NULL AND email != ''").get() as { total: number };
+      const withPhone = db.prepare("SELECT COUNT(*) AS total FROM marketing_subscriptions WHERE phone IS NOT NULL AND phone != ''").get() as { total: number };
+      const both = db.prepare("SELECT COUNT(*) AS total FROM marketing_subscriptions WHERE email IS NOT NULL AND email != '' AND phone IS NOT NULL AND phone != ''").get() as { total: number };
+
+      res.json({
+        total: total?.total || 0,
+        withEmail: withEmail?.total || 0,
+        withPhone: withPhone?.total || 0,
+        both: both?.total || 0,
+      });
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch marketing summary" });
+    }
   });
 
   // AI Diagnostics
@@ -1005,130 +1579,14 @@ async function startServer() {
     }
   });
 
-  // API Routes
-  app.post("/api/auth/login", authLimiter, async (req, res) => {
-    const { username, password, rememberMe } = req.body;
-    console.log(`[AUTH] Login attempt for username: ${username}`);
-    const user = db.prepare("SELECT * FROM users WHERE username = ? OR email = ?").get(username, username) as any;
-
-    if (!user) {
-      console.log(`[AUTH] User not found: ${username}`);
-    }
-
-    if (user && await bcrypt.compare(password, user.password)) {
-      console.log(`[AUTH] Password match for user: ${username}`);
-      // Check if account is locked (too many failed attempts)
-      const failedAttempts = db.prepare("SELECT failed_login_attempts, locked_until FROM users WHERE id = ?").get(user.id) as any;
-      if (failedAttempts?.locked_until && new Date(failedAttempts.locked_until) > new Date()) {
-        logAction(user.id, "LOGIN_ATTEMPT_LOCKED", { username });
-        return res.status(423).json({ error: "Account is temporarily locked. Please try again later." });
-      }
-
-      // Reset failed attempts on successful login
-      if (failedAttempts?.failed_login_attempts > 0) {
-        db.prepare("UPDATE users SET failed_login_attempts = 0, locked_until = NULL WHERE id = ?").run(user.id);
-      }
-
-      // For students, check semester registration status
-      if (user.role === 'student') {
-        const student = db.prepare("SELECT id FROM students WHERE user_id = ?").get(user.id) as any;
-        
-        if (student) {
-          const activeSemester = db.prepare("SELECT id FROM semesters WHERE is_active = 1 ORDER BY id DESC LIMIT 1").get() as any;
-          const period = db.prepare("SELECT * FROM registration_periods WHERE is_open = 1 ORDER BY id DESC LIMIT 1").get() as any;
-          
-          if (activeSemester) {
-            const registration = db.prepare("SELECT status FROM semester_registrations WHERE student_id = ? AND semester_id = ?").get(student.id, activeSemester.id) as any;
-            
-            if (!registration) {
-              // No registration record - check if in open registration period
-              if (!period) {
-                // Not in registration period - block login
-                logAction(user.id, "LOGIN_BLOCKED_NO_REGISTRATION", { reason: "Not registered for current semester and registration period is closed" });
-                return res.status(403).json({ 
-                  error: "BLOCKED",
-                  message: "You are not registered for the current semester. Registration period is closed. Please visit the registrar's office.",
-                  requiresOfficeVisit: true
-                });
-              }
-            } else if (registration.status === 'banned') {
-              // Student is banned
-              logAction(user.id, "LOGIN_BLOCKED_BANNED", { reason: "Student banned from registration" });
-              return res.status(403).json({ 
-                error: "BLOCKED",
-                message: "You have been restricted from the system. Please visit the registrar's office.",
-                requiresOfficeVisit: true
-              });
-            } else if (registration.status === 'pending_approval') {
-              // Student has pending approval - allow login but show message
-              logAction(user.id, "LOGIN_PENDING_APPROVAL", { message: "Student waiting for registration approval" });
-            }
-          }
-        }
-      }
-
-      const token = jwt.sign({ id: user.id, username: user.username, role: user.role, branch_id: user.branch_id }, JWT_SECRET, { algorithm: 'HS256', expiresIn: '8h' });
-      const refreshToken = jwt.sign({ id: user.id, username: user.username }, JWT_SECRET, { algorithm: 'HS256', expiresIn: '7d' });
-      
-      logAction(user.id, "LOGIN_SUCCESS", { username, rememberMe });
-      res.json({ 
-        token, 
-        refreshToken: rememberMe ? refreshToken : undefined,
-        user: { id: user.id, username: user.username, role: user.role, full_name: user.full_name, branch_id: user.branch_id, email: user.email } 
-      });
-    } else {
-      // Increment failed login attempts
-      const failedUser = db.prepare("SELECT id, failed_login_attempts FROM users WHERE username = ? OR email = ?").get(username, username) as any;
-      if (failedUser) {
-        const newAttempts = (failedUser.failed_login_attempts || 0) + 1;
-        const lockUntil = newAttempts >= 5 ? new Date(Date.now() + 15 * 60 * 1000) : null; // Lock for 15 min after 5 attempts
-        
-        db.prepare("UPDATE users SET failed_login_attempts = ?, locked_until = ? WHERE id = ?").run(
-          newAttempts, 
-          lockUntil ? lockUntil.toISOString() : null, 
-          failedUser.id
-        );
-        
-        if (lockUntil) {
-          logAction(null, "ACCOUNT_LOCKED", { username, attempts: newAttempts });
-          return res.status(423).json({ error: "Too many failed attempts. Account locked for 15 minutes." });
-        }
-      }
-      
-      logAction(null, "LOGIN_FAILURE", { username });
-      res.status(401).json({ error: "Invalid credentials" });
-    }
-  });
-
-  // Token Refresh Endpoint
-  app.post("/api/auth/refresh", async (req, res) => {
-    const { refreshToken } = req.body;
-    
-    if (!refreshToken) {
-      return res.status(400).json({ error: "Refresh token required" });
-    }
-
-    try {
-      const decoded: any = jwt.verify(refreshToken, JWT_SECRET, { algorithms: ['HS256'] });
-      const user = db.prepare("SELECT * FROM users WHERE id = ?").get(decoded.id) as any;
-      
-      if (!user) {
-        return res.status(401).json({ error: "User not found" });
-      }
-
-      const newToken = jwt.sign({ id: user.id, username: user.username, role: user.role, branch_id: user.branch_id }, JWT_SECRET, { algorithm: 'HS256', expiresIn: '8h' });
-      
-      res.json({ token: newToken, user: { id: user.id, username: user.username, role: user.role, full_name: user.full_name, branch_id: user.branch_id } });
-    } catch (e) {
-      res.status(401).json({ error: "Invalid refresh token" });
-    }
-  });
-
-  // Logout Endpoint
-  app.post("/api/auth/logout", authenticate, (req, res) => {
-    const { reason } = req.body;
-    logAction((req as any).user.id, "LOGOUT", { reason });
-    res.json({ message: "Logged out successfully" });
+  app.get("/api/ai/model-summary", authenticate, authorize(['superadmin', 'admin', 'faculty', 'student']), (req, res) => {
+    const summary = aiService.getMlModelSummary();
+    const status = summary.sampleCount >= 300 ? 'ready' : summary.sampleCount >= 100 ? 'warming_up' : 'limited';
+    res.json({
+      ...summary,
+      status,
+      trust: summary.sampleCount >= 300 ? 0.85 : summary.sampleCount >= 100 ? 0.78 : summary.sampleCount > 0 ? 0.62 : 0.5
+    });
   });
 
   // Password Reset Request
@@ -1174,6 +1632,7 @@ async function startServer() {
     const hashedPassword = await bcrypt.hash(newPassword, 10);
     
     db.prepare("UPDATE users SET password = ? WHERE id = ?").run(hashedPassword, resetToken.user_id);
+    db.prepare("UPDATE users SET token_version = COALESCE(token_version, 0) + 1 WHERE id = ?").run(resetToken.user_id);
     db.prepare("UPDATE password_reset_tokens SET used = 1 WHERE id = ?").run(resetToken.id);
     
     logAction(resetToken.user_id, "PASSWORD_RESET_SUCCESS", {});
@@ -1182,8 +1641,30 @@ async function startServer() {
 
   // Get Current User Profile
   app.get("/api/auth/me", authenticate, (req, res) => {
-    const user = db.prepare("SELECT id, username, role, full_name, email, branch_id FROM users WHERE id = ?").get((req as any).user.id) as any;
-    res.json(user);
+    const currentUser = db.prepare("SELECT id, username, role, full_name, email, branch_id, token_version FROM users WHERE id = ?").get((req as any).user.id) as any;
+    if (!currentUser) {
+      return res.status(404).json({ error: "User not found" });
+    }
+
+    const normalizedRole = normalizeRole(currentUser.role);
+    const tokenVersion = Number(currentUser.token_version || 0);
+    const token = jwt.sign(
+      { id: currentUser.id, username: currentUser.username, role: normalizedRole, branch_id: currentUser.branch_id, token_version: tokenVersion },
+      JWT_SECRET,
+      { expiresIn: '8h' }
+    );
+
+    res.json({
+      token,
+      user: normalizeUser({
+        id: currentUser.id,
+        username: currentUser.username,
+        role: normalizedRole,
+        full_name: currentUser.full_name,
+        email: currentUser.email,
+        branch_id: currentUser.branch_id,
+      })
+    });
   });
 
   // Update User Profile
@@ -1214,6 +1695,9 @@ async function startServer() {
       if (!await bcrypt.compare(current_password, user.password)) {
         return res.status(400).json({ error: "Current password is incorrect" });
       }
+    }
+
+    if (new_password) {
       updates.push("password = ?");
       values.push(await bcrypt.hash(new_password, 10));
     }
@@ -1225,7 +1709,7 @@ async function startServer() {
     }
     
     const updatedUser = db.prepare("SELECT id, username, role, full_name, email, branch_id FROM users WHERE id = ?").get(userId) as any;
-    res.json({ message: "Profile updated", user: updatedUser });
+    res.json({ message: "Profile updated", user: normalizeUser(updatedUser) });
   });
 
   // Branch Management (Superadmin only)
@@ -1273,15 +1757,6 @@ async function startServer() {
 
   app.get("/api/students/:id/transcript", authenticate, authorize(['superadmin', 'branch_admin', 'faculty', 'student']), (req, res) => {
     const studentId = req.params.id;
-    const { role, id: userId } = (req as any).user;
-
-    // Ownership check for students
-    if (role === 'student') {
-      const studentRecord = db.prepare("SELECT id FROM students WHERE user_id = ?").get(userId) as any;
-      if (!studentRecord || studentRecord.id !== parseInt(studentId)) {
-        return res.status(403).json({ error: "Forbidden: You can only view your own transcript" });
-      }
-    }
 
     const student = db.prepare(`
       SELECT s.*, u.full_name, p.name as program_name, b.name as branch_name 
@@ -1293,6 +1768,9 @@ async function startServer() {
     `).get(studentId) as any;
 
     if (!student) return res.status(404).json({ error: "Student not found" });
+    if (!hasStudentRecordAccess((req as any).user, student)) {
+      return res.status(403).json({ error: "Forbidden" });
+    }
 
     const grades = db.prepare(`
       SELECT e.*, c.title as course_name, c.code as course_code, c.credits, sem.semester_name 
@@ -1375,22 +1853,19 @@ async function startServer() {
       return res.status(400).json({ error: 'Phone number is required' });
     }
 
-    const hashedPassword = await bcrypt.hash(password || "password123", 10);
+    if (!password || typeof password !== 'string' || password.length < 8) {
+      return res.status(400).json({ error: 'A password with at least 8 characters is required when creating a student.' });
+    }
 
+    const hashedPassword = await bcrypt.hash(password, 10);
     // Generate Student ID: BRANCH-YEAR-SEQUENCE
-    const branch = db.prepare("SELECT name FROM branches WHERE id = ?").get(branch_id) as any;
-    const branchCode = branch.name.substring(0, 2).toUpperCase();
-    const year = new Date().getFullYear();
-    const count = db.prepare("SELECT COUNT(*) as count FROM students").get() as { count: number };
-    const student_id_code = `${branchCode}-${year}-${String(count.count + 1).padStart(4, '0')}`;
-    const username = student_id_code;
-
     try {
       const existingPhone = db.prepare("SELECT id FROM students WHERE contact_phone = ?").get(phone) as any;
       if (existingPhone) {
         return res.status(400).json({ error: "This phone number is already registered." });
       }
 
+      const { student_id_code, username } = generateUniqueStudentCredentials(branch_id);
       const userResult = db.prepare("INSERT INTO users (username, password, role, full_name) VALUES (?, ?, ?, ?)").run(
         username, hashedPassword, "student", full_name
       );
@@ -1439,15 +1914,7 @@ async function startServer() {
         }
 
         const hashedPassword = await bcrypt.hash(password, 10);
-
         // Generate Student ID
-        const branch = db.prepare("SELECT name FROM branches WHERE id = ?").get(branch_id) as any;
-        const branchCode = branch ? branch.name.substring(0, 2).toUpperCase() : 'XX';
-        const year = new Date().getFullYear();
-        const count = db.prepare("SELECT COUNT(*) as count FROM students").get() as { count: number };
-        const student_id_code = `${branchCode}-${year}-${String(count.count + 1).padStart(4, '0')}`;
-        const username = student_id_code;
-
         try {
           const existingPhone = db.prepare("SELECT id FROM students WHERE contact_phone = ?").get(phone) as any;
           if (existingPhone) {
@@ -1455,6 +1922,7 @@ async function startServer() {
             continue;
           }
 
+          const { student_id_code, username } = generateUniqueStudentCredentials(branch_id);
           const userResult = db.prepare("INSERT INTO users (username, password, role, full_name) VALUES (?, ?, ?, ?)").run(
             username, hashedPassword, "student", full_name
           );
@@ -1483,21 +1951,27 @@ async function startServer() {
   // Student Enrollment
   app.post("/api/enrollments", authenticate, authorize(['student']), (req, res) => {
     const { course_offering_id, is_audit } = req.body;
-    const student_id = (req as any).user.id;
+    const userId = (req as any).user.id;
 
     // Check registration period
     const period = db.prepare("SELECT * FROM registration_periods WHERE is_open = 1").get() as any;
     if (!period) return res.status(400).json({ error: "Registration is closed" });
 
     // Get student's program_degree for validation
-    const student = db.prepare("SELECT program_degree FROM students WHERE user_id = ?").get(student_id) as any;
+    const student = db.prepare("SELECT id, program_degree FROM students WHERE user_id = ?").get(userId) as any;
     if (!student?.program_degree) {
       return res.status(400).json({ error: "Student program degree not found" });
     }
 
     // Check capacity
     const offering = db.prepare("SELECT * FROM course_offerings WHERE id = ?").get(course_offering_id) as any;
+    if (!offering) {
+      return res.status(404).json({ error: "Course offering not found" });
+    }
     const course = db.prepare("SELECT * FROM courses WHERE id = ?").get(offering.course_id) as any;
+    if (!course) {
+      return res.status(404).json({ error: "Course not found" });
+    }
     
     // STRICT: Verify course degree_level matches student's program_degree
     if (course.degree_level !== student.program_degree) {
@@ -1510,26 +1984,50 @@ async function startServer() {
       return res.status(400).json({ error: "Course is not auditable" });
     }
 
-    const enrolledCount = db.prepare("SELECT COUNT(*) as count FROM enrollments WHERE course_id = ? AND semester_id = ?").get(offering.course_id, offering.semester_id) as { count: number };
+    const existingEnrollment = db.prepare(`
+      SELECT * FROM enrollments
+      WHERE student_id = ? AND course_id = ? AND semester_id = ?
+      ORDER BY id DESC
+      LIMIT 1
+    `).get(student.id, offering.course_id, offering.semester_id) as any;
+
+    if (existingEnrollment?.status === 'enrolled') {
+      return res.status(400).json({ error: "Already enrolled in this course" });
+    }
+
+    const enrolledCount = db.prepare(`
+      SELECT COUNT(*) as count FROM enrollments
+      WHERE course_id = ? AND semester_id = ? AND COALESCE(status, 'enrolled') = 'enrolled'
+    `).get(offering.course_id, offering.semester_id) as { count: number };
     
     if (enrolledCount.count >= offering.capacity) {
       // Add to waitlist
       const waitlistCount = db.prepare("SELECT COUNT(*) as count FROM course_waitlist WHERE course_offering_id = ?").get(course_offering_id) as { count: number };
-      db.prepare("INSERT INTO course_waitlist (course_offering_id, student_id, position) VALUES (?, ?, ?)").run(course_offering_id, student_id, waitlistCount.count + 1);
+      db.prepare("INSERT INTO course_waitlist (course_offering_id, student_id, position) VALUES (?, ?, ?)").run(course_offering_id, student.id, waitlistCount.count + 1);
       return res.json({ message: "Course full, added to waitlist" });
+    }
+
+    if (existingEnrollment && ['dropped', 'withdrawn'].includes(existingEnrollment.status)) {
+      db.prepare(`
+        UPDATE enrollments
+        SET status = 'enrolled', is_audit = ?, grade = NULL, points = NULL
+        WHERE id = ?
+      `).run(is_audit ? 1 : 0, existingEnrollment.id);
+      logAction(userId, "COURSE_ENROLL", { course_offering_id, is_audit, reactivated: true });
+      return res.json({ message: "Enrolled successfully", reactivated: true });
     }
 
     // Check prerequisites (only if not auditing)
     if (!is_audit && course.prerequisites) {
       const prereqs = course.prerequisites.split(',');
       for (const prereq of prereqs) {
-        const completed = db.prepare("SELECT grade FROM enrollments e JOIN courses c ON e.course_id = c.id WHERE e.student_id = ? AND c.code = ? AND e.grade != 'F'").get(student_id, prereq.trim());
+        const completed = db.prepare("SELECT grade FROM enrollments e JOIN courses c ON e.course_id = c.id WHERE e.student_id = ? AND c.code = ? AND e.grade != 'F'").get(student.id, prereq.trim());
         if (!completed) return res.status(400).json({ error: `Prerequisite ${prereq} not met` });
       }
     }
 
-    db.prepare("INSERT INTO enrollments (student_id, course_id, semester_id, is_audit) VALUES (?, ?, ?, ?)").run(student_id, offering.course_id, offering.semester_id, is_audit ? 1 : 0);
-    logAction((req as any).user.id, "COURSE_ENROLL", { course_offering_id, is_audit });
+    db.prepare("INSERT INTO enrollments (student_id, course_id, semester_id, is_audit) VALUES (?, ?, ?, ?)").run(student.id, offering.course_id, offering.semester_id, is_audit ? 1 : 0);
+    logAction(userId, "COURSE_ENROLL", { course_offering_id, is_audit });
     res.json({ message: "Enrolled successfully" });
   });
 
@@ -1543,6 +2041,32 @@ async function startServer() {
     `).all(student_id);
     res.json(enrollments);
   });
+
+  const promoteNextWaitlistedStudent = (courseOfferingId: number, courseId: number, semesterId: number) => {
+    const nextWaitlist = db.prepare(
+      "SELECT * FROM course_waitlist WHERE course_offering_id = ? ORDER BY position ASC LIMIT 1"
+    ).get(courseOfferingId) as any;
+
+    if (!nextWaitlist) return;
+
+    const existingEnrollment = db.prepare(
+      "SELECT id, status FROM enrollments WHERE student_id = ? AND course_id = ? AND semester_id = ? ORDER BY id DESC LIMIT 1"
+    ).get(nextWaitlist.student_id, courseId, semesterId) as any;
+
+    if (existingEnrollment) {
+      db.prepare(
+        "UPDATE enrollments SET status = 'enrolled', grade = NULL, points = NULL, is_audit = 0 WHERE id = ?"
+      ).run(existingEnrollment.id);
+    } else {
+      db.prepare("INSERT INTO enrollments (student_id, course_id, semester_id, is_audit, status) VALUES (?, ?, ?, 0, 'enrolled')").run(
+        nextWaitlist.student_id,
+        courseId,
+        semesterId
+      );
+    }
+
+    db.prepare("DELETE FROM course_waitlist WHERE id = ?").run(nextWaitlist.id);
+  };
 
   // Student: My Courses with Instructors
   app.get("/api/my-courses", authenticate, authorize(['student']), (req, res) => {
@@ -1577,21 +2101,50 @@ async function startServer() {
   });
 
   // Student Withdrawal
+  app.post("/api/enrollments/drop", authenticate, authorize(['student']), (req, res) => {
+    const { enrollment_id } = req.body;
+    const userId = (req as any).user.id;
+
+    const enrollment = db.prepare(
+      "SELECT * FROM enrollments WHERE id = ? AND student_id = (SELECT id FROM students WHERE user_id = ?)"
+    ).get(enrollment_id, userId) as any;
+
+    if (!enrollment) return res.status(404).json({ error: "Enrollment not found" });
+    if (enrollment.status === 'dropped') return res.status(400).json({ error: "Course already dropped" });
+    if (enrollment.status === 'withdrawn') return res.status(400).json({ error: "Course has already been withdrawn" });
+
+    db.prepare("UPDATE enrollments SET status = 'dropped' WHERE id = ?").run(enrollment_id);
+    logAction(userId, "COURSE_DROP", { enrollment_id });
+
+    const offering = db.prepare(
+      "SELECT id FROM course_offerings WHERE course_id = ? AND semester_id = ?"
+    ).get(enrollment.course_id, enrollment.semester_id) as any;
+
+    if (offering) {
+      promoteNextWaitlistedStudent(offering.id, enrollment.course_id, enrollment.semester_id);
+    }
+
+    res.json({ message: "Dropped successfully" });
+  });
+
   app.post("/api/enrollments/withdraw", authenticate, authorize(['student']), (req, res) => {
     const { enrollment_id } = req.body;
-    const student_id = (req as any).user.id;
-    
-    const enrollment = db.prepare("SELECT * FROM enrollments WHERE id = ? AND student_id = (SELECT id FROM students WHERE user_id = ?)").get(enrollment_id, student_id) as any;
+    const userId = (req as any).user.id;
+
+    const enrollment = db.prepare(
+      "SELECT * FROM enrollments WHERE id = ? AND student_id = (SELECT id FROM students WHERE user_id = ?)"
+    ).get(enrollment_id, userId) as any;
     if (!enrollment) return res.status(404).json({ error: "Enrollment not found" });
     
     db.prepare("UPDATE enrollments SET status = 'withdrawn' WHERE id = ?").run(enrollment_id);
-    logAction((req as any).user.id, "COURSE_WITHDRAW", { enrollment_id });
+    logAction(userId, "COURSE_WITHDRAW", { enrollment_id });
     
-    // Trigger waitlist promotion
-    const nextWaitlist = db.prepare("SELECT * FROM course_waitlist WHERE course_offering_id = ? ORDER BY position ASC LIMIT 1").get(enrollment.course_id) as any;
-    if (nextWaitlist) {
-      db.prepare("INSERT INTO enrollments (student_id, course_id, semester_id) VALUES (?, ?, ?)").run(nextWaitlist.student_id, enrollment.course_id, enrollment.semester_id);
-      db.prepare("DELETE FROM course_waitlist WHERE id = ?").run(nextWaitlist.id);
+    const offering = db.prepare(
+      "SELECT id FROM course_offerings WHERE course_id = ? AND semester_id = ?"
+    ).get(enrollment.course_id, enrollment.semester_id) as any;
+
+    if (offering) {
+      promoteNextWaitlistedStudent(offering.id, enrollment.course_id, enrollment.semester_id);
     }
     
     res.json({ message: "Withdrawn successfully" });
@@ -1702,7 +2255,7 @@ async function startServer() {
 
   app.post("/api/registration-periods", authenticate, authorize(['superadmin', 'branch_admin']), (req, res) => {
     const { branch_id, semester_id, start_date, end_date, description, course_ids } = req.body;
-    const userBranchId = (req as any).user.role === 'branch_admin' ? (req as any).user.branch_id : branch_id;
+    const userBranchId = (req as any).user.role === 'admin' ? (req as any).user.branch_id : branch_id;
     const result = db.prepare("INSERT INTO registration_periods (branch_id, semester_id, start_date, end_date, description, course_ids) VALUES (?, ?, ?, ?, ?, ?)").run(
       userBranchId || null, semester_id, start_date, end_date, description || null, course_ids ? JSON.stringify(course_ids) : null
     );
@@ -1818,7 +2371,7 @@ async function startServer() {
     `;
     const params: any[] = [];
     
-    if (role === 'branch_admin') {
+    if (role === 'admin') {
       query += " AND s.branch_id = ?";
       params.push(branch_id);
     }
@@ -2009,26 +2562,17 @@ async function startServer() {
   // File Upload (SECURITY: With file type validation)
   app.post("/api/upload", authenticate, upload.single("file"), (req, res) => {
     if (!req.file) return res.status(400).json({ error: "No file uploaded" });
-    res.json({ url: `/uploads/${req.file.filename}`, mimetype: req.file.mimetype });
+    res.json({ fileName: req.file.filename, originalName: req.file.originalname, mimetype: req.file.mimetype });
   });
-  app.use("/uploads", express.static(uploadDir));
 
   app.get("/api/programs", authenticate, authorize(['superadmin', 'branch_admin', 'faculty', 'student']), async (req, res) => {
     try {
       const { degree_level } = req.query;
       let programs;
-      if (usePostgres) {
-        let query = (db as any).from('programs').select('*');
-        if (degree_level) query = query.eq('degree_level', degree_level);
-        const { data, error } = await query;
-        if (error) throw error;
-        programs = data;
+      if (degree_level) {
+        programs = db.prepare("SELECT * FROM programs WHERE degree_level = ?").all(degree_level);
       } else {
-        if (degree_level) {
-          programs = db.prepare("SELECT * FROM programs WHERE degree_level = ?").all(degree_level);
-        } else {
-          programs = db.prepare("SELECT * FROM programs").all();
-        }
+        programs = db.prepare("SELECT * FROM programs").all();
       }
       res.json(Array.isArray(programs) ? programs : []);
     } catch (error) {
@@ -2122,6 +2666,106 @@ async function startServer() {
   // ENTERPRISE ENDPOINTS
   // ==========================================
 
+  // --- Login ---
+  app.post("/api/auth/login", authLimiter, async (req, res) => {
+    const { username, password, rememberMe } = req.body;
+    console.log(`[AUTH] Login attempt for username: ${username}`);
+    const user = db.prepare("SELECT * FROM users WHERE username = ? OR email = ?").get(username, username) as any;
+
+    if (!user) {
+      console.log(`[AUTH] User not found: ${username}`);
+    }
+
+    if (user && await bcrypt.compare(password, user.password)) {
+      console.log(`[AUTH] Password match for user: ${username}`);
+      const failedAttempts = db.prepare("SELECT failed_login_attempts, locked_until FROM users WHERE id = ?").get(user.id) as any;
+      if (failedAttempts?.locked_until && new Date(failedAttempts.locked_until) > new Date()) {
+        logAction(user.id, "LOGIN_ATTEMPT_LOCKED", { username });
+        return res.status(423).json({ error: "Account is temporarily locked. Please try again later." });
+      }
+
+      if (failedAttempts?.failed_login_attempts > 0) {
+        db.prepare("UPDATE users SET failed_login_attempts = 0, locked_until = NULL WHERE id = ?").run(user.id);
+      }
+
+      const normalizedRole = normalizeRole(user.role);
+      const tokenVersion = Number(user.token_version || 0);
+      const token = jwt.sign({ id: user.id, username: user.username, role: normalizedRole, branch_id: user.branch_id, token_version: tokenVersion }, JWT_SECRET, { expiresIn: '8h' });
+      const refreshToken = jwt.sign({ id: user.id, username: user.username, token_version: tokenVersion }, JWT_SECRET, { expiresIn: '7d' });
+
+      res.cookie('dreamland_access_token', token, accessCookieOptions);
+      res.cookie('dreamland_refresh_token', refreshToken, rememberMe ? buildCookieOptions(7 * 24 * 60 * 60 * 1000) : accessCookieOptions);
+      
+      logAction(user.id, "LOGIN_SUCCESS", { username, rememberMe });
+      res.json({ 
+        token, 
+        refreshToken: rememberMe ? refreshToken : undefined,
+        user: { id: user.id, username: user.username, role: normalizedRole, full_name: user.full_name, branch_id: user.branch_id, email: user.email } 
+      });
+    } else {
+      const failedUser = db.prepare("SELECT id, failed_login_attempts FROM users WHERE username = ? OR email = ?").get(username, username) as any;
+      if (failedUser) {
+        const newAttempts = (failedUser.failed_login_attempts || 0) + 1;
+        const lockUntil = newAttempts >= 5 ? new Date(Date.now() + 15 * 60 * 1000) : null;
+        
+        db.prepare("UPDATE users SET failed_login_attempts = ?, locked_until = ? WHERE id = ?").run(
+          newAttempts, 
+          lockUntil ? lockUntil.toISOString() : null, 
+          failedUser.id
+        );
+        
+        if (lockUntil) {
+          logAction(null, "ACCOUNT_LOCKED", { username, attempts: newAttempts });
+          return res.status(423).json({ error: "Too many failed attempts. Account locked for 15 minutes." });
+        }
+      }
+
+      logAction(null, "LOGIN_FAILED", { username });
+      res.status(401).json({ error: "Invalid credentials" });
+    }
+  });
+
+  // --- Refresh Token ---
+  app.post("/api/auth/refresh", async (req, res) => {
+    const refreshToken = req.cookies?.dreamland_refresh_token || req.body?.refreshToken;
+    
+    if (!refreshToken) {
+      return res.status(400).json({ error: "Refresh token required" });
+    }
+
+    try {
+      const decoded: any = jwt.verify(refreshToken, JWT_SECRET);
+      const user = db.prepare("SELECT * FROM users WHERE id = ?").get(decoded.id) as any;
+      
+      if (!user) {
+        return res.status(401).json({ error: "User not found" });
+      }
+
+      const normalizedRole = normalizeRole(user.role);
+      const currentVersion = Number(user.token_version || 0);
+      if (Number(decoded.token_version || 0) !== currentVersion) {
+        return res.status(401).json({ error: "Invalid refresh token" });
+      }
+      const newToken = jwt.sign({ id: user.id, username: user.username, role: normalizedRole, branch_id: user.branch_id, token_version: currentVersion }, JWT_SECRET, { expiresIn: '8h' });
+
+      res.cookie('dreamland_access_token', newToken, accessCookieOptions);
+      
+      res.json({ token: newToken, user: { id: user.id, username: user.username, role: normalizedRole, full_name: user.full_name, branch_id: user.branch_id } });
+    } catch (e) {
+      res.status(401).json({ error: "Invalid refresh token" });
+    }
+  });
+
+  // Logout Endpoint
+  app.post("/api/auth/logout", authenticate, (req, res) => {
+    const { reason } = req.body;
+    db.prepare("UPDATE users SET token_version = COALESCE(token_version, 0) + 1 WHERE id = ?").run((req as any).user.id);
+    res.clearCookie('dreamland_access_token', accessCookieOptions);
+    res.clearCookie('dreamland_refresh_token', accessCookieOptions);
+    logAction((req as any).user.id, "LOGOUT", { reason });
+    res.json({ message: "Logged out successfully" });
+  });
+
   // --- Password Change (Authenticated) ---
   app.post("/api/auth/change-password", authenticate, async (req, res) => {
     const { old_password, new_password } = req.body;
@@ -2135,6 +2779,7 @@ async function startServer() {
     }
     const hashed = await bcrypt.hash(new_password, 10);
     db.prepare("UPDATE users SET password = ? WHERE id = ?").run(hashed, user.id);
+    db.prepare("UPDATE users SET token_version = COALESCE(token_version, 0) + 1 WHERE id = ?").run(user.id);
     logAction(user.id, "PASSWORD_CHANGE", {});
     res.json({ message: "Password changed successfully" });
   });
@@ -2509,7 +3154,7 @@ async function startServer() {
       FROM class_schedule cs
       JOIN course_offerings co ON cs.course_offering_id = co.id
       JOIN courses c ON co.course_id = c.id
-      JOIN enrollments e ON co.id = (SELECT course_offering_id FROM course_offerings WHERE course_id = e.course_id AND semester_id = e.semester_id) -- Join logic fix
+      JOIN enrollments e ON e.course_id = co.course_id AND e.semester_id = co.semester_id
       JOIN students s ON e.student_id = s.id
       JOIN rooms r ON cs.room_id = r.id
       JOIN branches b ON r.branch_id = b.id
@@ -2523,7 +3168,7 @@ async function startServer() {
     const studentSchedule = db.prepare(`
       SELECT cs.*, c.title as course_name, c.code as course_code, r.name as room_name
       FROM enrollments e
-      JOIN course_offerings co ON e.course_id = co.id -- Simplification
+      JOIN course_offerings co ON e.course_id = co.course_id AND e.semester_id = co.semester_id
       JOIN class_schedule cs ON co.id = cs.course_offering_id
       JOIN courses c ON co.course_id = c.id
       JOIN rooms r ON cs.room_id = r.id
@@ -2570,6 +3215,10 @@ async function startServer() {
 
   // --- LMS: Course Materials ---
   app.get("/api/courses/:id/materials", authenticate, (req, res) => {
+    if (!hasCourseMaterialAccess((req as any).user, Number(req.params.id))) {
+      return res.status(403).json({ error: "Forbidden" });
+    }
+
     const materials = db.prepare(`
       SELECT cm.*, u.full_name as uploaded_by
       FROM course_materials cm
@@ -2621,6 +3270,10 @@ async function startServer() {
   });
 
   app.post("/api/courses/:id/materials", authenticate, authorize(['faculty', 'superadmin']), upload.single("file"), (req, res) => {
+    if (!hasCourseMaterialAccess((req as any).user, Number(req.params.id))) {
+      return res.status(403).json({ error: "Forbidden" });
+    }
+
     if (!req.file) return res.status(400).json({ error: "No file uploaded" });
     const { title, description } = req.body;
     const result = db.prepare("INSERT INTO course_materials (course_offering_id, title, description, file_url, uploaded_by) VALUES (?, ?, ?, ?, ?)").run(
@@ -2637,11 +3290,19 @@ async function startServer() {
 
   // --- LMS: Assignments ---
   app.get("/api/courses/:id/assignments", authenticate, (req, res) => {
+    if (!hasCourseMaterialAccess((req as any).user, Number(req.params.id))) {
+      return res.status(403).json({ error: "Forbidden" });
+    }
+
     const assignments = db.prepare("SELECT * FROM assignments WHERE course_offering_id = ? ORDER BY deadline ASC").all(req.params.id);
     res.json(assignments);
   });
 
   app.post("/api/courses/:id/assignments", authenticate, authorize(['faculty', 'superadmin']), upload.single("file"), (req, res) => {
+    if (!hasCourseMaterialAccess((req as any).user, Number(req.params.id))) {
+      return res.status(403).json({ error: "Forbidden" });
+    }
+
     const { title, description, deadline } = req.body;
     const file_url = req.file ? `/uploads/${req.file.filename}` : null;
     db.prepare("INSERT INTO assignments (course_offering_id, title, description, file_url, deadline) VALUES (?, ?, ?, ?, ?)").run(req.params.id, title, description, file_url, deadline);
@@ -2651,12 +3312,26 @@ async function startServer() {
   // --- LMS: Submissions ---
   app.post("/api/assignments/:id/submit", authenticate, authorize(['student']), upload.single("file"), (req, res) => {
     if (!req.file) return res.status(400).json({ error: "No file uploaded" });
-    const student_id = (db.prepare("SELECT id FROM students WHERE user_id = ?").get((req as any).user.id) as any).id;
+    const assignment = db.prepare("SELECT course_offering_id FROM assignments WHERE id = ?").get(req.params.id) as any;
+    if (!assignment) return res.status(404).json({ error: "Assignment not found" });
+    if (!hasCourseMaterialAccess((req as any).user, Number(assignment.course_offering_id))) {
+      return res.status(403).json({ error: "Forbidden" });
+    }
+
+    const studentRecord = db.prepare("SELECT id FROM students WHERE user_id = ?").get((req as any).user.id) as any;
+    if (!studentRecord) return res.status(404).json({ error: "Student profile not found" });
+    const student_id = studentRecord.id;
     db.prepare("INSERT INTO submissions (assignment_id, student_id, file_url) VALUES (?, ?, ?)").run(req.params.id, student_id, `/uploads/${req.file.filename}`);
     res.json({ message: "Assignment submitted successfully" });
   });
 
   app.get("/api/faculty/assignments/:id/submissions", authenticate, authorize(['faculty', 'superadmin']), (req, res) => {
+    const assignment = db.prepare("SELECT course_offering_id FROM assignments WHERE id = ?").get(req.params.id) as any;
+    if (!assignment) return res.status(404).json({ error: "Assignment not found" });
+    if (!hasCourseMaterialAccess((req as any).user, Number(assignment.course_offering_id))) {
+      return res.status(403).json({ error: "Forbidden" });
+    }
+
     const submissions = db.prepare(`
       SELECT sub.*, u.full_name, s.student_id_code
       FROM submissions sub
@@ -2669,12 +3344,23 @@ async function startServer() {
 
   app.post("/api/submissions/:id/grade", authenticate, authorize(['faculty', 'superadmin']), (req, res) => {
     const { grade, feedback } = req.body;
+    const submission = db.prepare("SELECT assignment_id FROM submissions WHERE id = ?").get(req.params.id) as any;
+    if (!submission) return res.status(404).json({ error: "Submission not found" });
+    const assignment = db.prepare("SELECT course_offering_id FROM assignments WHERE id = ?").get(submission.assignment_id) as any;
+    if (!assignment || !hasCourseMaterialAccess((req as any).user, Number(assignment.course_offering_id))) {
+      return res.status(403).json({ error: "Forbidden" });
+    }
+
     db.prepare("UPDATE submissions SET grade = ?, feedback = ? WHERE id = ?").run(grade, feedback, req.params.id);
     res.json({ message: "Submission graded" });
   });
 
   // --- Faculty Dashboard Core ---
   app.get("/api/faculty/course/:id/students", authenticate, authorize(['faculty', 'superadmin']), (req, res) => {
+    if (!hasCourseMaterialAccess((req as any).user, Number(req.params.id))) {
+      return res.status(403).json({ error: "Forbidden" });
+    }
+
     const students = db.prepare(`
       SELECT s.*, u.full_name, e.id as enrollment_id, e.assignment_grade, e.midterm_grade, e.final_grade, e.grade as final_letter_grade
       FROM students s
@@ -2749,20 +3435,55 @@ async function startServer() {
     res.json({ message: "Semester activated" });
   });
 
+  // --- Helper: Pagination ---
+  const getPaginationParams = (req: any) => {
+    const page = Math.max(1, parseInt(req.query.page as string) || 1);
+    const limit = Math.max(1, Math.min(100, parseInt(req.query.limit as string) || 25));
+    const offset = (page - 1) * limit;
+    return { page, limit, offset };
+  };
+
   // --- User Management ---
-  app.get("/api/users", authenticate, authorize(['superadmin', 'branch_admin']), (req, res) => {
+  app.get("/api/users", authenticate, authorize(['superadmin', 'admin']), (req, res) => {
     const { role, branch_id } = (req as any).user;
-    let users;
-    if (role === 'superadmin') {
-      users = db.prepare("SELECT id, username, role, full_name, email, branch_id FROM users WHERE role != 'superadmin'").all();
-    } else {
-      // Branch admin can see users in their branch
-      users = db.prepare("SELECT id, username, role, full_name, email, branch_id FROM users WHERE branch_id = ? AND role != 'superadmin'").all(branch_id);
+    const { page, limit, offset } = getPaginationParams(req);
+    const search = req.query.search as string || '';
+    
+    let whereClause = "WHERE role != 'superadmin'";
+    const params: any[] = [];
+
+    if (role !== 'superadmin') {
+      whereClause += " AND branch_id = ?";
+      params.push(branch_id);
     }
-    res.json(users);
+
+    if (search) {
+      whereClause += " AND (full_name LIKE ? OR username LIKE ? OR email LIKE ?)";
+      const searchParam = `%${search}%`;
+      params.push(searchParam, searchParam, searchParam);
+    }
+
+    const total = (db.prepare(`SELECT COUNT(*) as count FROM users ${whereClause}`).get(...params) as any).count;
+    const users = db.prepare(`
+      SELECT id, username, role, full_name, email, branch_id 
+      FROM users 
+      ${whereClause} 
+      ORDER BY id DESC 
+      LIMIT ? OFFSET ?
+    `).all(...params, limit, offset);
+
+    const normalizedUsers = Array.isArray(users) ? users.map(normalizeUser) : [];
+    
+    res.json({ 
+      users: normalizedUsers, 
+      total, 
+      page, 
+      limit, 
+      totalPages: Math.ceil(total / limit) 
+    });
   });
 
-  app.get("/api/users/faculty", authenticate, authorize(['superadmin', 'branch_admin']), (req, res) => {
+  app.get("/api/users/faculty", authenticate, authorize(['superadmin', 'admin']), (req, res) => {
     const { branch_id } = (req as any).user;
     let users;
     if ((req as any).user.role === 'superadmin') {
@@ -2773,24 +3494,24 @@ async function startServer() {
     res.json(users);
   });
 
-  app.post("/api/users", authenticate, authorize(['superadmin', 'branch_admin']), async (req, res) => {
+  app.post("/api/users", authenticate, authorize(['superadmin', 'admin']), async (req, res) => {
     const { username, password, role, full_name, email, branch_id } = req.body;
     const currentUser = (req as any).user;
+    const normalizedRole = normalizeRole(role);
     
-    // Validation: Branch admin can only create accountant and faculty
-    if (currentUser.role === 'branch_admin') {
-      if (!['accountant', 'faculty'].includes(role)) {
-        return res.status(403).json({ error: 'Branch admin can only create accountant or faculty accounts' });
-      }
-      // Branch admin can only assign to their own branch
-      if (branch_id && branch_id !== currentUser.branch_id) {
-        return res.status(403).json({ error: 'Branch admin can only assign to their branch' });
-      }
+    if (!['admin', 'faculty', 'student'].includes(normalizedRole)) {
+      return res.status(400).json({ error: 'Only admin, faculty, and student roles are allowed.' });
     }
     
-    // Superadmin can also promote user to branch_admin
-    if (role === 'branch_admin' && currentUser.role !== 'superadmin') {
-      return res.status(403).json({ error: 'Only superadmin can create branch admin accounts' });
+    // Validation: Admin can only create faculty and student accounts in their own branch
+    if (currentUser.role === 'admin') {
+      if (!['faculty', 'student'].includes(normalizedRole)) {
+        return res.status(403).json({ error: 'Admin can only create faculty or student accounts' });
+      }
+      // Admin can only assign to their own branch
+      if (branch_id && branch_id !== currentUser.branch_id) {
+        return res.status(403).json({ error: 'Admin can only assign to their branch' });
+      }
     }
 
     const passwordRegex = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&])[A-Za-z\d@$!%*?&]{8,}$/;
@@ -2799,9 +3520,9 @@ async function startServer() {
     }
     const hashed = await bcrypt.hash(password, 10);
     try {
-      const userBranchId = currentUser.role === 'branch_admin' ? currentUser.branch_id : branch_id;
-      const result = db.prepare("INSERT INTO users (username, password, role, full_name, email, branch_id) VALUES (?, ?, ?, ?, ?, ?)").run(username, hashed, role, full_name, email, userBranchId || null);
-      logAction(currentUser.id, "USER_CREATE", { username, role, createdBy: currentUser.role });
+      const userBranchId = currentUser.role === 'admin' ? currentUser.branch_id : branch_id;
+      const result = db.prepare("INSERT INTO users (username, password, role, full_name, email, branch_id) VALUES (?, ?, ?, ?, ?, ?)").run(username, hashed, normalizedRole, full_name, email, userBranchId || null);
+      logAction(currentUser.id, "USER_CREATE", { username, role: normalizedRole, createdBy: currentUser.role });
       res.json({ id: result.lastInsertRowid, message: "User created" });
     } catch (e: any) {
       res.status(400).json({ error: e.message });
@@ -2810,35 +3531,42 @@ async function startServer() {
 
   app.put("/api/users/:id/role", authenticate, authorize(['superadmin']), async (req, res) => {
     const { role, branch_id } = req.body;
+    const normalizedRole = normalizeRole(role);
     const targetUserId = parseInt(req.params.id);
     
-    // Get current user info to check if promoting to branch_admin
-    const targetUser = db.prepare("SELECT role FROM users WHERE id = ?").get(targetUserId) as any;
-    
-    if (role === 'branch_admin') {
+    if (!['admin', 'faculty', 'student'].includes(normalizedRole)) {
+      return res.status(400).json({ error: 'Only admin, faculty, and student roles are allowed.' });
+    }
+
+    if (normalizedRole === 'admin') {
       if (!branch_id) {
-        return res.status(400).json({ error: 'Branch ID is required for branch admin role' });
+        return res.status(400).json({ error: 'Branch ID is required for admin role' });
       }
     }
     
-    db.prepare("UPDATE users SET role = ?, branch_id = ? WHERE id = ?").run(role, branch_id || null, targetUserId);
-    logAction((req as any).user.id, "USER_PROMOTE", { targetUserId, newRole: role });
+    db.prepare("UPDATE users SET role = ?, branch_id = ? WHERE id = ?").run(normalizedRole, branch_id || null, targetUserId);
+    logAction((req as any).user.id, "USER_PROMOTE", { targetUserId, newRole: normalizedRole });
     res.json({ message: "User role updated" });
   });
 
-  app.put("/api/users/:id", authenticate, authorize(['superadmin', 'branch_admin']), (req, res) => {
+  app.put("/api/users/:id", authenticate, authorize(['superadmin', 'admin']), (req, res) => {
     const { full_name, email, role, branch_id } = req.body;
     const currentUser = (req as any).user;
+    const normalizedRole = normalizeRole(role);
     
-    // Branch admin cannot change role to branch_admin or superadmin
-    if (currentUser.role === 'branch_admin') {
-      if (role === 'branch_admin' || role === 'superadmin') {
+    if (!['admin', 'faculty', 'student'].includes(normalizedRole)) {
+      return res.status(400).json({ error: 'Only admin, faculty, and student roles are allowed.' });
+    }
+
+    // Admin cannot assign admin or superadmin
+    if (currentUser.role === 'admin') {
+      if (normalizedRole === 'admin' || normalizedRole === 'superadmin') {
         return res.status(403).json({ error: 'Insufficient permissions to assign this role' });
       }
     }
     
-    const userBranchId = currentUser.role === 'branch_admin' ? currentUser.branch_id : branch_id;
-    db.prepare("UPDATE users SET full_name = ?, email = ?, role = ?, branch_id = ? WHERE id = ?").run(full_name, email, role, userBranchId || null, req.params.id);
+    const userBranchId = currentUser.role === 'admin' ? currentUser.branch_id : branch_id;
+    db.prepare("UPDATE users SET full_name = ?, email = ?, role = ?, branch_id = ? WHERE id = ?").run(full_name, email, normalizedRole, userBranchId || null, req.params.id);
     logAction(currentUser.id, "USER_UPDATE", { userId: req.params.id });
     res.json({ message: "User updated" });
   });
@@ -2864,7 +3592,7 @@ async function startServer() {
     res.json({ message: "All notifications marked as read" });
   });
 
-  app.post("/api/notifications/send", authenticate, authorize(['superadmin', 'branch_admin', 'faculty']), (req, res) => {
+  app.post("/api/notifications/send", authenticate, authorize(['superadmin', 'admin', 'faculty']), (req, res) => {
     const { user_id, role, title, message } = req.body;
     
     if (user_id) {
@@ -2874,7 +3602,7 @@ async function startServer() {
       if (role === 'all') {
         users = db.prepare("SELECT id FROM users").all();
       } else if (role === 'staff') {
-        users = db.prepare("SELECT id FROM users WHERE role IN ('superadmin', 'branch_admin', 'faculty', 'accountant', 'registrar')").all();
+        users = db.prepare("SELECT id FROM users WHERE role IN ('superadmin', 'admin', 'faculty')").all();
       } else {
         users = db.prepare("SELECT id FROM users WHERE role = ?").all(role);
       }
@@ -3044,8 +3772,17 @@ async function startServer() {
   });
 
   app.post("/api/course-offerings", authenticate, authorize(['superadmin', 'branch_admin']), (req, res) => {
-    const { course_id, semester_id, capacity } = req.body;
-    const result = db.prepare("INSERT INTO course_offerings (course_id, semester_id, capacity) VALUES (?, ?, ?)").run(course_id, semester_id, capacity || 30);
+    const { course_id, semester_id, program_id, capacity } = req.body;
+    const course = db.prepare("SELECT degree_level FROM courses WHERE id = ?").get(course_id) as any;
+    if (!course) {
+      return res.status(404).json({ error: "Course not found" });
+    }
+    const inferredProgram = program_id || (() => {
+      if (!course?.degree_level) return null;
+      const program = db.prepare("SELECT id FROM programs WHERE degree_level = ? ORDER BY id ASC LIMIT 1").get(course.degree_level) as any;
+      return program?.id || null;
+    })();
+    const result = db.prepare("INSERT INTO course_offerings (course_id, semester_id, program_id, capacity) VALUES (?, ?, ?, ?)").run(course_id, semester_id, inferredProgram, capacity || 30);
     logAction((req as any).user.id, "COURSE_OFFERING_CREATE", { course_id, semester_id });
     res.json({ id: result.lastInsertRowid, message: "Course offering created" });
   });
@@ -3058,14 +3795,14 @@ async function startServer() {
   app.get("/api/schedule", authenticate, (req, res) => {
     const { role } = (req as any).user;
     
-    if (role === 'superadmin' || role === 'branch_admin') {
+    if (role === 'superadmin' || role === 'admin') {
       const schedules = db.prepare(`
         SELECT cs.*, c.title as course_name, p.name as program_name, 
                u.full_name as faculty_name, r.name as room_name, b.name as branch_name
         FROM class_schedule cs
         JOIN course_offerings co ON cs.course_offering_id = co.id
         JOIN courses c ON co.course_id = c.id
-        JOIN programs p ON co.program_id = p.id
+        LEFT JOIN programs p ON co.program_id = p.id
         LEFT JOIN users u ON cs.faculty_id = u.id
         JOIN rooms r ON cs.room_id = r.id
         JOIN branches b ON r.branch_id = b.id
@@ -3079,7 +3816,7 @@ async function startServer() {
         FROM class_schedule cs
         JOIN course_offerings co ON cs.course_offering_id = co.id
         JOIN courses c ON co.course_id = c.id
-        JOIN programs p ON co.program_id = p.id
+        LEFT JOIN programs p ON co.program_id = p.id
         LEFT JOIN users u ON cs.faculty_id = u.id
         JOIN rooms r ON cs.room_id = r.id
         JOIN branches b ON r.branch_id = b.id
@@ -3098,7 +3835,7 @@ async function startServer() {
         FROM class_schedule cs
         JOIN course_offerings co ON cs.course_offering_id = co.id
         JOIN courses c ON co.course_id = c.id
-        JOIN programs p ON co.program_id = p.id
+        LEFT JOIN programs p ON co.program_id = p.id
         LEFT JOIN users u ON cs.faculty_id = u.id
         JOIN rooms r ON cs.room_id = r.id
         WHERE co.id IN (SELECT course_offering_id FROM enrollments WHERE student_id = ?)
@@ -3116,7 +3853,7 @@ async function startServer() {
       FROM class_schedule cs
       JOIN course_offerings co ON cs.course_offering_id = co.id
       JOIN courses c ON co.course_id = c.id
-      JOIN programs p ON co.program_id = p.id
+      LEFT JOIN programs p ON co.program_id = p.id
       LEFT JOIN users u ON cs.faculty_id = u.id
       JOIN rooms r ON cs.room_id = r.id
       JOIN branches b ON r.branch_id = b.id
@@ -3177,15 +3914,21 @@ async function startServer() {
 
   // Get resource by ID
   app.get("/api/resources/:id", authenticate, (req, res) => {
-    const resource = db.prepare("SELECT * FROM course_materials WHERE id = ?").get(req.params.id);
+    const resource = db.prepare("SELECT * FROM course_materials WHERE id = ?").get(req.params.id) as any;
     if (!resource) return res.status(404).json({ error: "Resource not found" });
+    if (!hasCourseMaterialAccess((req as any).user, resource.course_offering_id)) {
+      return res.status(403).json({ error: "Forbidden" });
+    }
     res.json(resource);
   });
 
   // Download resource
   app.get("/api/resources/:id/download", authenticate, (req, res) => {
-    const resource = db.prepare("SELECT * FROM course_materials WHERE id = ?").get(req.params.id);
+    const resource = db.prepare("SELECT * FROM course_materials WHERE id = ?").get(req.params.id) as any;
     if (!resource) return res.status(404).json({ error: "Resource not found" });
+    if (!hasCourseMaterialAccess((req as any).user, resource.course_offering_id)) {
+      return res.status(403).json({ error: "Forbidden" });
+    }
     
     const filePath = path.join(__dirname, resource.file_url);
     if (!fs.existsSync(filePath)) return res.status(404).json({ error: "File not found" });
@@ -3236,19 +3979,45 @@ async function startServer() {
 
       if (!enrollments) return res.status(404).json({ error: "Enrollment not found" });
 
-      const assignmentGrades = [enrollments.assignment_grade || 0].filter(Boolean);
+      const attendanceSummary = db.prepare(`
+        SELECT
+          COUNT(*) as total_sessions,
+          SUM(CASE WHEN LOWER(status) IN ('present', 'late') THEN 1 ELSE 0 END) as attended_sessions
+        FROM attendance a
+        JOIN enrollments e ON a.enrollment_id = e.id
+        WHERE e.student_id = ? AND e.course_id = ?
+      `).get(student_id, course_id) as { total_sessions?: number; attended_sessions?: number } | undefined;
+
+      const previousFailures = db.prepare(`
+        SELECT COUNT(*) as count
+        FROM enrollments
+        WHERE student_id = ? AND grade = 'F'
+      `).get(student_id) as { count?: number } | undefined;
+
+      const attendanceRate = attendanceSummary?.total_sessions
+        ? Math.round(((attendanceSummary.attended_sessions || 0) / attendanceSummary.total_sessions) * 100)
+        : 85;
+
+      const assignmentGrades = [
+        Number(enrollments.assignment_grade || 0)
+      ].filter((grade) => Number.isFinite(grade));
       
       const prediction = await aiService.predictGrade({
         name: student.full_name,
         gpa: student.current_gpa || 3.0,
-        attendanceRate: 85, // Would need attendance table join
+        attendanceRate,
         assignmentGrades,
         midtermGrade: enrollments.midterm_grade || 0,
         studyHours: 10,
-        previousFailures: 0
+        previousFailures: previousFailures?.count || 0
       });
 
-      res.json({ prediction, student: { name: student.full_name, id: student_id } });
+      res.json({
+        prediction,
+        student: { name: student.full_name, id: student_id },
+        attendanceRate,
+        previousFailures: previousFailures?.count || 0
+      });
     } catch (error: any) {
       console.error("[SERVER ERROR]", error);
       res.status(500).json({ error: "An internal server error occurred." });
@@ -3340,6 +4109,54 @@ async function startServer() {
       });
 
       res.json({ tips });
+    } catch (error: any) {
+      console.error("[SERVER ERROR]", error);
+      res.status(500).json({ error: "An internal server error occurred." });
+    }
+  });
+
+  app.post("/api/ai/analyze-trend", authenticate, authorize(['superadmin', 'admin', 'faculty', 'student']), async (req, res) => {
+    const { student_id, historical_grades } = req.body || {};
+
+    if (!Array.isArray(historical_grades) || historical_grades.length < 2) {
+      return res.status(400).json({ error: "At least two historical grades are required." });
+    }
+
+    try {
+      const trend = await aiService.analyzePerformanceTrend(Number(student_id || 0), historical_grades.map((grade: any) => Number(grade)).filter((grade: number) => Number.isFinite(grade)));
+      res.json(trend);
+    } catch (error: any) {
+      console.error("[SERVER ERROR]", error);
+      res.status(500).json({ error: "An internal server error occurred." });
+    }
+  });
+
+  app.post("/api/ai/recommend-courses", authenticate, authorize(['superadmin', 'admin', 'faculty', 'student']), async (req, res) => {
+    const { student_id, completed_courses, available_courses } = req.body || {};
+
+    try {
+      const recommendations = await aiService.recommendCourses(
+        Number(student_id || 0),
+        Array.isArray(completed_courses) ? completed_courses : [],
+        Array.isArray(available_courses) ? available_courses : []
+      );
+      res.json(recommendations);
+    } catch (error: any) {
+      console.error("[SERVER ERROR]", error);
+      res.status(500).json({ error: "An internal server error occurred." });
+    }
+  });
+
+  app.post("/api/ai/segment-students", authenticate, authorize(['superadmin', 'admin', 'faculty']), async (req, res) => {
+    const { students } = req.body || {};
+
+    if (!Array.isArray(students)) {
+      return res.status(400).json({ error: "students array is required." });
+    }
+
+    try {
+      const segments = await aiService.segmentStudents(students);
+      res.json(segments);
     } catch (error: any) {
       console.error("[SERVER ERROR]", error);
       res.status(500).json({ error: "An internal server error occurred." });
@@ -3440,11 +4257,16 @@ async function startServer() {
   });
 
   // Export All Data (Full Database Export)
-  app.get("/api/admin/export-all", authenticate, authorize(['superadmin']), (req, res) => {
-    const exportData = backupService.exportAllData(db);
-    res.setHeader('Content-Type', 'application/json');
-    res.setHeader('Content-Disposition', `attachment; filename="dreamland_export_${new Date().toISOString().split('T')[0]}.json"`);
-    res.send(exportData);
+  app.get("/api/admin/export-all", authenticate, authorize(['superadmin']), async (req, res) => {
+    try {
+      const exportData = await backupService.exportAllData(db);
+      res.setHeader('Content-Type', 'application/json');
+      res.setHeader('Content-Disposition', `attachment; filename="dreamland_export_${new Date().toISOString().split('T')[0]}.json"`);
+      res.send(exportData);
+    } catch (error: any) {
+      console.error("[SERVER ERROR]", error);
+      res.status(500).json({ error: "Failed to export data" });
+    }
   });
 
   // ==========================================
@@ -3464,7 +4286,7 @@ async function startServer() {
         b.name as branch
       FROM students s
       JOIN users u ON s.user_id = u.id
-      ${role === 'branch_admin' ? 'JOIN branches b ON s.branch_id = b.id' : 'LEFT JOIN branches b ON s.branch_id = b.id'}
+      ${role === 'admin' ? 'JOIN branches b ON s.branch_id = b.id' : 'LEFT JOIN branches b ON s.branch_id = b.id'}
       ${whereClause}
       GROUP BY strftime('%Y-%m', u.created_at)
       ORDER BY month DESC
@@ -3561,16 +4383,11 @@ async function startServer() {
     const studentId = req.params.id;
     const user = (req as any).user;
 
-    // Check permission
-    if (user.role === 'student') {
-      const student = db.prepare("SELECT id FROM students WHERE user_id = ?").get(user.id) as any;
-      if (!student || student.id !== parseInt(studentId)) {
-        return res.status(403).json({ error: "Forbidden" });
-      }
-    }
-
     const student = db.prepare("SELECT * FROM students WHERE id = ?").get(studentId) as any;
     if (!student) return res.status(404).json({ error: "Student not found" });
+    if (!hasStudentRecordAccess(user, student)) {
+      return res.status(403).json({ error: "Forbidden" });
+    }
 
     const invoices = db.prepare(`
       SELECT i.*, s.name as scholarship_name, sem.semester_name
@@ -3843,9 +4660,6 @@ async function startServer() {
       description: "Simplified college management API with AI features",
       endpoints: {
         "Authentication": [
-          "POST /api/auth/login - User login",
-          "POST /api/auth/logout - User logout",
-          "POST /api/auth/refresh - Refresh JWT token",
           "POST /api/auth/forgot-password - Request password reset",
           "POST /api/auth/reset-password - Reset password with code",
           "POST /api/auth/change-password - Change password (authenticated)",

@@ -67,7 +67,7 @@ http://localhost:3000/test_features.html
 ```
 
 ### **Step 3: Login & Test**
-1. Login to dashboard: `admin` / `admin123`
+1. Login to dashboard: `admin` / `nabiot123`
 2. Go back to test page (token auto-loads)
 3. Click **"Request Password Reset"**
 4. Enter email: `nabiotsamuel690@gmail.com`

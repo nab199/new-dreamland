@@ -151,9 +151,7 @@ export default function GradeEntry({ facultyCourses }: GradeEntryProps) {
   const loadStudents = async (courseId: number) => {
     setIsLoading(true);
     try {
-      const response = await axios.get(`/api/faculty/course/${courseId}/students`, {
-        headers: { Authorization: `Bearer ${token}` }
-      });
+      const response = await axios.get(`/api/faculty/course/${courseId}/students`);
       
       const mappedStudents: StudentGrade[] = response.data.map((s: any) => {
         const scores: { [key: string]: string } = {
@@ -233,8 +231,6 @@ export default function GradeEntry({ facultyCourses }: GradeEntryProps) {
   const saveGrades = async () => {
     setIsSaving(true);
     try {
-      const headers = { Authorization: `Bearer ${token}` };
-      
       // Save grades for each student
       for (const student of students) {
         await axios.post('/api/enrollments/grades', {
@@ -242,7 +238,7 @@ export default function GradeEntry({ facultyCourses }: GradeEntryProps) {
           assignment_grade: parseFloat(student.scores['assignment_grade']) || 0,
           midterm_grade: parseFloat(student.scores['midterm_grade']) || 0,
           final_grade: parseFloat(student.scores['final_grade']) || 0
-        }, { headers });
+        });
       }
       
       setSavedMessage('Grades submitted successfully!');
@@ -258,7 +254,7 @@ export default function GradeEntry({ facultyCourses }: GradeEntryProps) {
         });
         
         await notificationService.sendNotification({
-          role: 'branch_admin',
+          role: 'admin',
           title: 'Marklist Submitted',
           message: `Professor submitted the final marklist for ${selectedCourse.course_name || selectedCourse.title}.`
         });

@@ -73,7 +73,6 @@ export default function ProfileSettings() {
       }
 
       const response = await axios.put('/api/auth/profile', payload, {
-        headers: { Authorization: `Bearer ${token}` },
       });
 
       updateProfile(response.data.user);

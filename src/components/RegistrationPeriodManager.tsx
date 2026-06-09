@@ -62,12 +62,11 @@ export default function RegistrationPeriodManager() {
 
   const fetchData = async () => {
     try {
-      const headers = { Authorization: `Bearer ${token}` };
       const [periodsRes, semestersRes, branchesRes, coursesRes] = await Promise.all([
-        axios.get('/api/registration-periods', { headers }).catch(() => ({ data: [] })),
-        axios.get('/api/semesters', { headers }).catch(() => ({ data: [] })),
-        axios.get('/api/branches', { headers }).catch(() => ({ data: [] })),
-        axios.get('/api/courses', { headers }).catch(() => ({ data: [] }))
+        axios.get('/api/registration-periods').catch(() => ({ data: [] })),
+        axios.get('/api/semesters').catch(() => ({ data: [] })),
+        axios.get('/api/branches').catch(() => ({ data: [] })),
+        axios.get('/api/courses').catch(() => ({ data: [] }))
       ]);
       
       setPeriods(periodsRes.data);
@@ -92,8 +91,6 @@ export default function RegistrationPeriodManager() {
         end_date: newPeriod.end_date,
         description: newPeriod.description,
         course_ids: newPeriod.course_ids
-      }, {
-        headers: { Authorization: `Bearer ${token}` }
       });
       
       showToast('Registration period created successfully!', 'success');
@@ -126,9 +123,7 @@ export default function RegistrationPeriodManager() {
 
   const toggleRegistration = async (id: number) => {
     try {
-      await axios.put(`/api/registration-periods/${id}/toggle`, {}, {
-        headers: { Authorization: `Bearer ${token}` }
-      });
+      await axios.put(`/api/registration-periods/${id}/toggle`, {});
       showToast('Registration status updated!', 'success');
       fetchData();
       

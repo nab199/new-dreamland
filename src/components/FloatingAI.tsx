@@ -30,9 +30,7 @@ export default function FloatingAI() {
     setIsLoading(true);
 
     try {
-      const res = await axios.post('/api/ai/chat', { message: userMsg }, {
-        headers: { Authorization: `Bearer ${token}` }
-      });
+      const res = await axios.post('/api/ai/chat', { message: userMsg });
       setMessages(prev => [...prev, { role: 'bot', text: res.data.response }]);
     } catch (err) {
       setMessages(prev => [...prev, { role: 'bot', text: 'Sorry, I am having trouble connecting right now. Please try again later.' }]);

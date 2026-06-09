@@ -76,9 +76,9 @@ export default function RegistrationVoucher({ studentName, studentId, program, b
             <Info size={14} /> Next Steps
           </h4>
           <ul className="text-emerald-800 text-xs font-bold space-y-2 leading-relaxed opacity-80">
-            <li>1. Log in to the student portal using your email and chosen password.</li>
-            <li>2. Complete your profile information if any fields are missing.</li>
-            <li>3. Check the academic calendar for upcoming course registrations.</li>
+            <li>1. Keep the username and temporary password issued by admissions.</li>
+            <li>2. Log in to the student portal once the admin has committed the registration.</li>
+            <li>3. Complete your profile information if any fields are missing.</li>
             <li>4. Visit your assigned branch for physical ID card processing.</li>
           </ul>
         </div>
